@@ -143,7 +143,9 @@ dev = [
 argus-curator = "argus_curator.cli:app"
 
 [project.urls]
-Homepage = "https://github.com/smk762/argus-curator"
+Homepage = "https://dragonhound.dev/packages/curator/"
+Documentation = "https://docs.dragonhound.dev/packages/curator/"
+Demo = "https://cull.dragonhound.dev/"
 Repository = "https://github.com/smk762/argus-curator"
 Issues = "https://github.com/smk762/argus-curator/issues"
 Changelog = "https://github.com/smk762/argus-curator/blob/main/CHANGELOG.md"
