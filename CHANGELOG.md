@@ -11,10 +11,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The content rating is argus-cortex's.** `rate_content`, `ContentRating` and `SUGGESTIVE_LABELS` moved to
   `argus_cortex.moderation` unchanged, so other stages rate an image by the same rubric. They still import from
-  `argus_curator.models`, and no rating, filter or `argus:ContentRating` value changes. Needs argus-cortex 0.16.2.
+  `argus_curator.models`, and no rating, filter or `argus:ContentRating` value changes.
 - `docker-compose.yaml` labels the `nudenet` container for the suite directory (`argus.peer: nudenet`,
   `argus.service: argus-retina`, `argus.health: /health`, `argus.port: "8080"`, and `ARGUS_PEER=nudenet`), the
   names argus-retina's own compose file uses, for argus-ci's `service-peer-label` rule.
+- **The embedding space is argus-cortex's.** Curator's image tower now takes its space (name, repo, revision,
+  dimension) from `argus_cortex.embeddings`; curator's own `EmbeddingSpace`/`EMBEDDING_SPACES` become `ImageTower`/
+  `IMAGE_TOWERS`, holding only the ONNX conversion and preprocessing facts. Same space, revision and vectors.
+- `docker-compose.yaml` mounts the suite file's directory, `/etc/argus:/etc/argus:ro`, and adds the `argus` group
+  (`group_add: ["8120"]`), per argus-cortex ADR-0009: the host file is `/etc/argus/suite.env`, `root:argus`, mode
+  640 (`python -m argus_cortex.settings --container` prints the steps). A host without `/etc/argus` still starts.
+- `.env.example` no longer sets `ARGUS_GPU_COORDINATOR=lease`. That live line won over a broker URL, so an operator
+  who copied it and set `ARGUS_GPU_BROKER_URL` still got the host lock and never asked iris. The URL and token alone
+  now select the broker, which falls back to the host lock. A host with no broker that wants the host lock sets
+  `ARGUS_GPU_COORDINATOR=lease` itself. Compose no longer passes `ARGUS_GPU_BROKER_FALLBACK` (cortex's default,
+  `lease`, is unchanged).
+- Requires argus-cortex `>=0.18,<0.19`.
 
 ## [0.24.0] - 2026-11-24
 

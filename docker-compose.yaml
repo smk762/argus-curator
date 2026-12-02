@@ -70,18 +70,17 @@ services:
       # The GPU (argus_cortex.gpu, docs/gpu.md). ARGUS_GPU_BROKER_URL and
       # ARGUS_GPU_BROKER_TOKEN alone (here, or in the suite file) ask argus-iris
       # for each lease, registering /app/gpu-tenant.yaml at startup, and fall back
-      # to the host lease below while iris cannot be reached. Without a broker,
-      # ARGUS_GPU_COORDINATOR=lease in .env shares the GPU with other argus
-      # services one job at a time; every service on the host must mount the same
-      # host directory (ARGUS_GPU_LOCK_DIR, below) and name the same lock file in
-      # it. Unset, with no broker URL, gates nothing. A CPU build (CURATOR_GPU=0)
-      # never takes a lease.
+      # to the host lease below while iris cannot be reached; every service on the
+      # host must mount the same host directory (ARGUS_GPU_LOCK_DIR, below) and
+      # name the same lock file in it. ARGUS_GPU_COORDINATOR is an override for a
+      # host with no broker (`lease`: the host lock alone); leave it unset when a
+      # broker URL is set, since an explicit value wins over the URL. A CPU build
+      # (CURATOR_GPU=0) never takes a lease.
       - ARGUS_GPU_COORDINATOR=${ARGUS_GPU_COORDINATOR-}
       - ARGUS_GPU_LEASE_PATH=/run/argus-gpu/argus-gpu.lock
       - ARGUS_GPU_LEASE_TIMEOUT_S=${ARGUS_GPU_LEASE_TIMEOUT_S:-300}
       - ARGUS_GPU_BROKER_URL=${ARGUS_GPU_BROKER_URL-}
       - ARGUS_GPU_BROKER_TOKEN=${ARGUS_GPU_BROKER_TOKEN-}
-      - ARGUS_GPU_BROKER_FALLBACK=${ARGUS_GPU_BROKER_FALLBACK:-lease}
       # DNS names a browser UI reaches curator by (comma-separated), whose
       # same-host writes the write-guard allows. IPs and localhost need none.
       - CURATOR_TRUSTED_HOSTS=${CURATOR_TRUSTED_HOSTS-}
@@ -103,13 +102,15 @@ services:
       - ${ARGUS_GPU_LOCK_DIR:-/tmp/argus-gpu}:/run/argus-gpu
       # The suite file: what every Argus service on this host shares (the broker
       # URL and token, the suite-wide detector URLs), read after the environment
-      # above (argus_cortex.settings). Compose has no optional bind mount (a
-      # missing source is created as a directory), so uncomment this on a host
-      # that has the file. This container runs as root, so the file must be
-      # root-owned and not writable by anyone else (for example a root-owned
-      # copy at /etc/argus/suite.env, mode 600); a file owned by your own user is
-      # ignored with a warning.
-      # - /etc/argus/suite.env:/etc/argus/suite.env:ro
+      # above (argus_cortex.settings). It is /etc/argus/suite.env, owned by root,
+      # group argus (gid 8120, group_add below), mode 640 (argus-cortex ADR-0009);
+      # `python -m argus_cortex.settings --container` prints the host steps. The
+      # directory is mounted, not the file, so a replaced file is seen and a host
+      # without /etc/argus still starts (Docker creates it empty).
+      - /etc/argus:/etc/argus:ro
+    # The suite file's group, so the container can read it (mode 640).
+    group_add:
+      - "8120"
     deploy:
       resources:
         reservations:

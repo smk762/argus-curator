@@ -28,6 +28,7 @@ from pathlib import Path
 
 import numpy as np
 import structlog
+from argus_cortex.embeddings import EmbeddingSpace, embedding_space
 from PIL import Image
 
 from argus_curator.models import EmbeddingConfig, ImageResult, LikenessSource
@@ -47,40 +48,51 @@ logger = structlog.get_logger()
 
 
 @dataclass(frozen=True)
-class EmbeddingSpace:
-    """A pinned CLIP image tower: where its weights come from and how it reads an image."""
+class ImageTower:
+    """How curator runs one of argus-cortex's embedding spaces: its CLIP image tower as ONNX.
 
-    hf_repo: str
-    hf_revision: str
+    The space itself (name, repo, revision, dimension) is cortex's ``EmbeddingSpace``; this adds only what curator's
+    conversion and preprocessing need: the checkpoint's sha256, the ONNX file name and how the tower reads an image.
+    """
+
+    space: EmbeddingSpace
     weights_sha256: str
     onnx_name: str
-    dim: int
     input_size: int
     mean: tuple[float, float, float]
     std: tuple[float, float, float]
+
+    @property
+    def hf_repo(self) -> str:
+        return self.space.hf_repo
+
+    @property
+    def hf_revision(self) -> str:
+        return self.space.hf_revision
+
+    @property
+    def dim(self) -> int:
+        return self.space.dim
 
 
 _CLIP_MEAN = (0.48145466, 0.4578275, 0.40821073)
 _CLIP_STD = (0.26862954, 0.26130258, 0.27577711)
 
-EMBEDDING_SPACES: dict[str, EmbeddingSpace] = {
-    "datacomp-xl-vit-l-14": EmbeddingSpace(
-        hf_repo="laion/CLIP-ViT-L-14-DataComp.XL-s13B-b90K",
-        hf_revision="84c9828e63dc9a9351d1fe637c346d4c1c4db341",
-        # pytorch_model.bin (the transformers CLIPModel checkpoint) at that revision.
+IMAGE_TOWERS: dict[str, ImageTower] = {
+    "datacomp-xl-vit-l-14": ImageTower(
+        space=embedding_space("datacomp-xl-vit-l-14"),
+        # pytorch_model.bin (the transformers CLIPModel checkpoint) at the space's pinned revision.
         weights_sha256="cbae707ef72c3d2748f3c9482e9ca8645d8bbd915d59a86e4f11107c9b341068",
         onnx_name="clip_datacomp_xl_vit_l_14_image.onnx",
-        dim=768,
         input_size=224,
         mean=_CLIP_MEAN,
         std=_CLIP_STD,
     ),
 }
 
-# The one embedding space curator computes. Vectors from different spaces are
-# not comparable (argus-quarry uses OpenAI's ViT-L/14, the space PD12M
-# publishes), so if the suite ever compares them across stages this choice
-# moves to argus-cortex. Change it here only, never per call.
+# The one embedding space curator computes, by its name in argus-cortex's
+# registry. Vectors from different spaces are not comparable (argus-quarry uses
+# openai-clip-vit-l-14, the space PD12M publishes). Change it here only, never per call.
 EMBEDDING_SPACE = "datacomp-xl-vit-l-14"
 
 MODEL_ENV = "ARGUS_CURATOR_EMBEDDINGS_MODEL"
@@ -98,8 +110,8 @@ ARENA_MB = 2048
 HF_FILES = ("config.json", "pytorch_model.bin")
 
 
-def space() -> EmbeddingSpace:
-    return EMBEDDING_SPACES[EMBEDDING_SPACE]
+def space() -> ImageTower:
+    return IMAGE_TOWERS[EMBEDDING_SPACE]
 
 
 def model_path() -> Path:
