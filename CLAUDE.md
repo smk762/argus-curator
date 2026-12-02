@@ -119,6 +119,7 @@ Each rule names what enforces it. A new rule nothing checks yet is marked **UNEN
 
 ## Facts the code doesn't show
 
+- **Why the rules above exist** is in [docs/adr/](docs/adr/README.md), one ADR per decision. Check it before reversing one, and write a new ADR (superseding the old) when a PR changes a decision.
 - **Body pose is argus-puppet's** (`bodypose.py`, docs/body-pose.md). Curator speaks its wire (a tolerant local parser of `PoseResult` / `PoseSetStats`, `puppet_version` major 1) over cortex's `moderation._http` helpers and never imports `argus_puppet`. The stage runs after faces (the primary face goes as the `face=` hint, turned into the EXIF-upright frame puppet reads), then one `POST /stats` over the whole scan; clusters are scan-level, and selection-level shares are the UIs' to count. Puppet's `/pose` never calls curator.
 - **Server URLs go through `remote.peer_base` / `RemoteService`** (cortex's `peers.peer_url`): curator's variable, then the suite-wide `ARGUS_<PEER>_URL`, each from the environment and then the suite file. Peers: `nudenet`, `erax`, `watermark`, `singguard`, `puppet`. Don't read a URL from `os.environ`, and don't pass `discover=True` without deciding what a directory answer means for an opt-out check. `settings.apply()` is not called: curator reads no shared value straight from `os.environ`.
 - **The CLI is deliberately unconstrained**: it's your own shell. Containment and the move/delete gates are the server's.

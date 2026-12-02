@@ -197,6 +197,10 @@ narrows that to exposure on the young person's box; see
 - [XMP sidecars](docs/xmp.md): face regions, person names and content rating
 - [Synthetic source portraits](docs/synthetic-face-sets.md): darkroom, curator and lens for argus-mask
 
+**Decisions**
+
+- [Architecture decision records](docs/adr/README.md): why curator is built the way it is, one decision per file
+
 ## Handoff to argus-lens
 
 Export writes `manifest.jsonl`, one row per exported image, carrying the
