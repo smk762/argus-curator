@@ -557,6 +557,31 @@ def test_a_failed_transfer_keeps_the_transcript_an_earlier_export_left(
     assert sorted(p.name for p in (out / "clips").iterdir() if p.name.startswith(".")) == []
 
 
+def test_a_backup_cleanup_failure_after_the_transfer_keeps_the_clip_exported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clip is at dst once transfer_one returns: failing to remove the .bak never rolls it back."""
+    summary = _scan(_corpus(tmp_path / "src", SPEAKERS[:1]))
+    out = tmp_path / "out"
+    assert _export(summary, out).copied == CLIPS_PER_SPEAKER
+    txt = out / "clips" / "s1_1.txt"
+    txt.write_text("edited after the first export\n", encoding="utf-8")
+    real_unlink = Path.unlink
+
+    def stuck_bak(self: Path, missing_ok: bool = False) -> None:
+        if self.name.endswith(".bak"):
+            raise PermissionError("bak is read-only")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", stuck_bak)
+    again = _export(summary, out)
+    assert again.copied == CLIPS_PER_SPEAKER and again.skipped == 0
+    # The clip keeps the transcript this export wrote, not the earlier one, and has its manifest row.
+    assert txt.read_text(encoding="utf-8") != "edited after the first export\n"
+    rows = Path(again.manifest_path).read_text(encoding="utf-8").splitlines()
+    assert len(rows) == CLIPS_PER_SPEAKER
+
+
 # ---------------------------------------------------------------------------
 # Consent: a real person's voice outside a licensed corpus
 # ---------------------------------------------------------------------------

@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `mode="move"` export whose source is a link to the file already at the destination (a symlink export moved back
   into its source folder) is refused as the same file, as copy is. Before, the link was renamed over its own target,
   which destroyed the image.
+- A speech export that fails only to delete the set-aside copy of an earlier transcript, after the clip has
+  transferred, keeps the clip exported with its new transcript and manifest row. Before, it put the old transcript
+  back and dropped the clip from the manifest and the `moved` list, though the clip was already at the destination.
 
 ## [0.25.0] - 2026-12-02
 
