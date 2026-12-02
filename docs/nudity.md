@@ -34,8 +34,9 @@ configures each server once (argus-cortex's `peers`):
 
 Curator's own variable wins, then the suite-wide one. Each is read from the process environment, then from the
 suite file (`~/.config/argus/suite.env`, mode 600, created by `python -m argus_cortex.settings --init`; in a
-container, `/etc/argus/suite.env`). The file is ignored, with a warning, unless it belongs to the user curator runs
-as (or root) and nobody else can write or read it.
+container, `/etc/argus/suite.env`, owned by root, group `argus` (gid 8120), mode 640, which compose mounts with the
+directory `/etc/argus`). The file is ignored, with a warning, unless it belongs to the user curator runs as (or root),
+nobody else can write it, and nobody else can read it unless root owns it.
 
 - An empty value is unset and falls through to the next name. `off` in curator's own variable turns a
   suite-wide server off for curator.

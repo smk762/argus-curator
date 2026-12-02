@@ -7,6 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-02
+
+**For operators.** Needs argus-cortex `>=0.18,<0.19`. Compose now mounts the suite file's directory, and
+`.env.example` no longer forces the host GPU lock over a broker. **For importers:** `argus_curator.embeddings`'
+`EmbeddingSpace`/`EMBEDDING_SPACES` are renamed `ImageTower`/`IMAGE_TOWERS`. No manifest, wire-schema or rating
+change: `MANIFEST_VERSION` stays 2.8 and `SPEECH_MANIFEST_VERSION` 1.1.
+
+### Changed
+
+- Requires argus-cortex `>=0.18,<0.19` (#259).
+- **The content rating is argus-cortex's** (#254, #259). `rate_content`, `ContentRating` and `SUGGESTIVE_LABELS`
+  moved to `argus_cortex.moderation` unchanged, so other stages rate an image by the same rubric. They still import
+  from `argus_curator.models`, and no rating, filter or `argus:ContentRating` value changes.
+- **The embedding space is argus-cortex's** (#259). Curator's image tower now takes its space (name, repo, revision,
+  dimension) from `argus_cortex.embeddings`. Curator's own `EmbeddingSpace`/`EMBEDDING_SPACES` become
+  `ImageTower`/`IMAGE_TOWERS`, holding only the ONNX conversion and preprocessing facts. Same space, revision and
+  vectors.
+- `docker-compose.yaml` mounts the suite file's directory, `/etc/argus:/etc/argus:ro`, and adds the `argus` group
+  (`group_add: ["8120"]`), per argus-cortex ADR-0009 (#258, #259). The host file is `/etc/argus/suite.env`,
+  `root:argus`, mode 640 (`python -m argus_cortex.settings --container` prints the steps). A host without
+  `/etc/argus` still starts.
+- `.env.example` no longer sets `ARGUS_GPU_COORDINATOR=lease` (#258, #259). That live line won over a broker URL, so
+  an operator who copied it and set `ARGUS_GPU_BROKER_URL` still got the host lock and never asked iris. The URL and
+  token alone now select the broker, which falls back to the host lock. A host with no broker that wants the host lock
+  sets `ARGUS_GPU_COORDINATOR=lease` itself. Compose no longer passes `ARGUS_GPU_BROKER_FALLBACK` (cortex's default,
+  `lease`, is unchanged).
+- `docker-compose.yaml` labels the `nudenet` container for the suite directory (`argus.peer: nudenet`,
+  `argus.service: argus-retina`, `argus.health: /health`, `argus.port: "8080"`, and `ARGUS_PEER=nudenet`), the
+  names argus-retina's own compose file uses, for argus-ci's `service-peer-label` rule (#253).
+- Three import cycles are gone, with the code moved byte for byte (#249, #251, #252). The changes:
+  - Sharpness is now `argus_curator.sharpness.sharpness`. `scanner._sharpness` is gone.
+  - The held-out split is in `argus_curator.splitting`. `selection.SplitError` and `selection.split_held_out` still
+    work.
+  - The export helpers shared by image and speech exports are in `argus_curator.export_io`. These are now public:
+    `plan_dest_paths`, `transfer_one`, `write_text_atomically`, `text_cell`. `export.MANIFEST_NAME` and the other
+    names still import from `export`.
+- PyPI links: Homepage is the dragonhound.dev package page, plus Documentation and Demo links (#255).
+
+### Fixed
+
+- Atomic writes (manifest, report, transcripts) fsync the temp file before the rename and the directory after it, so
+  a crash can no longer leave an empty or partial file where a good one was (#250).
+- A speech export over an earlier one keeps that export's transcript if the clip's transfer fails. Before, the
+  transcript was overwritten and then deleted. A crash mid-transfer can leave a `.<name>.<hex>.bak` file in the export
+  folder (#250).
+
+### Added
+
+- `docs/adr/`: twelve accepted architecture decision records for curator's standing rules, with an index (#257,
+  #260).
+
 ## [0.24.0] - 2026-11-24
 
 **For operators.** One dependency bump. Existing configuration keeps working:
@@ -1752,7 +1803,8 @@ Initial release — the curation stage of the Argus suite
   pagination and export-by-id.
 - Docker image (GHCR) and `docker compose` deployment.
 
-[Unreleased]: https://github.com/smk762/argus-curator/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-curator/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/smk762/argus-curator/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/smk762/argus-curator/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/smk762/argus-curator/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/smk762/argus-curator/compare/v0.21.0...v0.22.0
