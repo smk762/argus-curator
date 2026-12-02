@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A `mode="move"` export whose source is a link to the file already at the destination (a symlink export moved back
+  into its source folder) is refused as the same file, as copy is. Before, the link was renamed over its own target,
+  which destroyed the image.
+
 ## [0.25.0] - 2026-12-02
 
 **For operators.** Needs argus-cortex `>=0.18,<0.19`. Compose now mounts the suite file's directory, and

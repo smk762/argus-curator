@@ -217,6 +217,19 @@ def test_a_linked_source_transferred_onto_itself_is_never_deleted(tmp_path: Path
     assert link.is_symlink() and link.read_bytes() == b"png"
 
 
+def test_moving_a_link_back_onto_its_own_target_keeps_the_data(tmp_path: Path) -> None:
+    """A symlink export (B/x -> A/x) moved back into A is refused like copy, never renamed over A/x."""
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    (a / "x.png").write_bytes(b"png")
+    (b / "x.png").symlink_to(a / "x.png")
+    with pytest.raises(shutil.SameFileError):
+        transfer_one(b / "x.png", a / "x.png", "move")
+    assert not (a / "x.png").is_symlink() and (a / "x.png").read_bytes() == b"png"
+    assert (b / "x.png").is_symlink()
+
+
 # ---------------------------------------------------------------------------
 # Manifest/result path contract (issues #9, #10, #11). The recurring failure is
 # a consumer having to reconstruct the server's layout — or being handed a path
