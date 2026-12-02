@@ -417,12 +417,6 @@ def export_speech(
                 _write_transcript(txt, c.transcript or "")
                 wrote_txt = True
                 transfer_one(src, dst, req.mode)
-                if kept_txt is not None:
-                    kept_txt.unlink(missing_ok=True)
-                copied += 1
-                transferred.append(c)
-                if req.mode == "move" and moved is not None:
-                    moved.append(c.rel_path)
             except Exception as exc:
                 logger.warning("export_transfer_failed", rel_path=c.rel_path, error=str(exc))
                 if kept_txt is not None:
@@ -433,6 +427,18 @@ def export_speech(
                 elif wrote_txt:
                     txt.unlink(missing_ok=True)
                 skipped += 1
+            else:
+                # The clip is at dst (and, under move, gone from its source): it is
+                # exported whatever happens to the set-aside transcript from here.
+                copied += 1
+                transferred.append(c)
+                if req.mode == "move" and moved is not None:
+                    moved.append(c.rel_path)
+                if kept_txt is not None:
+                    try:
+                        kept_txt.unlink(missing_ok=True)
+                    except OSError as cleanup_exc:
+                        logger.warning("export_transcript_backup_left", rel_path=c.rel_path, error=str(cleanup_exc))
         if progress is not None:
             progress({"phase": "transferring", "done": i + 1, "total": total})
 

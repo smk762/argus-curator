@@ -147,6 +147,10 @@ def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
             # A link left by an earlier symlink export: across filesystems shutil.move
             # falls back to copy2, which would write through it onto the link's target.
             dst.unlink()
+        elif dst.exists() and os.path.samefile(src, dst):
+            # src is a link to the file at dst (a symlink export moved back into its
+            # source): renaming it over dst would replace the data with a link to itself.
+            raise shutil.SameFileError(f"{dst} is the source file")
         shutil.move(str(src), str(dst))
     elif mode == "symlink":
         target = src.resolve()
