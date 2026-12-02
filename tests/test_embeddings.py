@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from argus_cortex.embeddings import embedding_space
 from PIL import Image
 
 from argus_curator import embeddings, runtime, scanner
@@ -299,7 +300,10 @@ def test_preprocess_is_clip_resize_and_centre_crop() -> None:
 
 def test_the_embedding_space_is_one_pinned_choice() -> None:
     sp = embeddings.space()
-    assert embeddings.EMBEDDING_SPACES[embeddings.EMBEDDING_SPACE] is sp
+    assert embeddings.IMAGE_TOWERS[embeddings.EMBEDDING_SPACE] is sp
+    # The space is cortex's registered one, so the name curator records beside its vectors means what cortex says.
+    assert sp.space is embedding_space(embeddings.EMBEDDING_SPACE) and sp.space.name == embeddings.EMBEDDING_SPACE
+    assert "image" in sp.space.inputs and sp.space.normalised
     assert len(sp.weights_sha256) == 64 and len(sp.hf_revision) == 40
     assert embeddings.model_path().name == sp.onnx_name
 
