@@ -151,7 +151,20 @@ def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
             # src is a link to the file at dst (a symlink export moved back into its
             # source): renaming it over dst would replace the data with a link to itself.
             raise shutil.SameFileError(f"{dst} is the source file")
-        shutil.move(str(src), str(dst))
+        if src.is_symlink():
+            # Renaming the link keeps its text, and a relative target would then
+            # resolve against dst's folder and dangle. Link dst to the resolved
+            # target (as mode="symlink" does), then drop the source link.
+            tmp = dst.with_name(f".{dst.name}.{secrets.token_hex(8)}.tmp")
+            tmp.symlink_to(src.resolve())
+            try:
+                os.replace(tmp, dst)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+            src.unlink()
+        else:
+            shutil.move(str(src), str(dst))
     elif mode == "symlink":
         target = src.resolve()
         if dst.is_symlink():
