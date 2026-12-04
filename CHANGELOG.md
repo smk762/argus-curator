@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `mode="move"` export of a source that is a relative symlink now links the destination to the resolved
+  target. Before, the link was moved with its text unchanged, so it dangled from the export folder and the source
+  link was gone.
 - A `mode="move"` export whose source is a link to the file already at the destination (a symlink export moved back
   into its source folder) is refused as the same file, as copy is. Before, the link was renamed over its own target,
   which destroyed the image.

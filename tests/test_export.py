@@ -217,6 +217,21 @@ def test_a_linked_source_transferred_onto_itself_is_never_deleted(tmp_path: Path
     assert link.is_symlink() and link.read_bytes() == b"png"
 
 
+def test_moving_a_relative_link_leaves_a_link_that_still_resolves(tmp_path: Path) -> None:
+    """A relative-link source moved into another folder points at the same file, never dangling."""
+    (tmp_path / "originals").mkdir()
+    (tmp_path / "originals" / "img.png").write_bytes(b"png")
+    src = tmp_path / "src" / "img.png"
+    src.parent.mkdir()
+    src.symlink_to(Path("..") / "originals" / "img.png")
+    dst = tmp_path / "out" / "nested" / "img.png"
+    transfer_one(src, dst, "move")
+    assert dst.read_bytes() == b"png"
+    assert dst.resolve() == (tmp_path / "originals" / "img.png").resolve()
+    assert not src.is_symlink() and not src.exists()
+    assert (tmp_path / "originals" / "img.png").read_bytes() == b"png"
+
+
 def test_moving_a_link_back_onto_its_own_target_keeps_the_data(tmp_path: Path) -> None:
     """A symlink export (B/x -> A/x) moved back into A is refused like copy, never renamed over A/x."""
     a, b = tmp_path / "a", tmp_path / "b"
