@@ -5,6 +5,15 @@ argus-lens: both services speak the same ``style / backend / checkpoint /
 category`` taxonomy, so a manifest emitted here is consumed by the captioner
 verbatim with no remapping. The style and category literals come from
 ``argus_cortex.taxonomy``, the one copy the whole suite shares.
+
+:class:`TargetProfile` subclasses cortex's only to narrow ``modality`` to
+``image`` and ``target_category`` to ``TargetCategory``; every field and
+validator is cortex's. Every stage reads the profile verbatim, so change it in
+argus-cortex, not here.
+
+:data:`MANIFEST_VERSION` moves independently of the package version: the minor
+for an additive row change, the major for a breaking one, then
+``make manifest-snapshot``.
 """
 
 from __future__ import annotations
