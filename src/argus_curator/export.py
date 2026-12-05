@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 import structlog
 from argus_cortex.moderation import rule_letter
 from argus_cortex.provenance import Provenance
-from argus_cortex.xmp import XmpData, XmpError, XmpRegion, XmpRegions, sidecar_path, write_xmp
+from argus_cortex.xmp import XmpData, XmpError, XmpRegion, XmpRegions, read_xmp, sidecar_path, write_xmp
 
 from argus_curator import crops
 from argus_curator.consent import ConsentHold, ConsentRefused, FaceSourceGate, face_source_gate
@@ -519,6 +519,32 @@ def _write_export_sidecar(src: Path, dst: Path, data: XmpData, carried: bool = F
         raise
 
 
+# How far apart (as a fraction of the frame) two regions may be and still be the
+# same one: the sidecar holds six significant figures of what curator wrote.
+_REGION_TOLERANCE = 1e-4
+
+
+def _foreign_regions(image: str, ours: XmpRegions) -> bool:
+    """Whether the sidecar beside *image* holds a region that is not one of *ours* (someone else drew it).
+
+    An unreadable sidecar counts as foreign: the write that follows refuses it anyway.
+    """
+    try:
+        existing = read_xmp(image)
+    except XmpError:
+        return True
+    if existing is None or existing.regions is None:
+        return False
+
+    def ours_too(region: XmpRegion) -> bool:
+        return any(
+            all(abs(getattr(region, k) - getattr(o, k)) <= _REGION_TOLERANCE for k in ("x", "y", "w", "h"))
+            for o in ours.regions
+        )
+
+    return not all(ours_too(region) for region in existing.regions.regions)
+
+
 def write_source_sidecars(results: list[ImageResult], face_names: dict[str, str] | None = None) -> int:
     """Merge curator's metadata into the sidecar beside each scanned original. Returns how many were written.
 
@@ -527,13 +553,19 @@ def write_source_sidecars(results: list[ImageResult], face_names: dict[str, str]
     keepers. This writes into the scanned folder, so only the CLI offers it
     (``--xmp-sources``); the server's write paths stay under the export root.
     Merging keeps every property curator does not set. Regions are replaced as
-    a whole, so face regions drawn by hand in a photo app are lost on an image
-    with detected faces. A cropped image gets no regions: curator's are of the
-    cropped frame, and this sidecar describes the uncropped original.
+    a whole, so a sidecar already holding a region curator did not write (one
+    drawn by hand in a photo app) keeps its regions and gets none of curator's.
+    A cropped image gets no regions: curator's are of the cropped frame, and
+    this sidecar describes the uncropped original.
     """
     written = 0
     for r in results:
         data = xmp_data(r, face_names, regions=r.crop is None)
+        if data is not None and data.regions is not None and _foreign_regions(r.abs_path, data.regions):
+            logger.info("xmp_regions_kept", rel_path=r.rel_path)
+            data = data.model_copy(update={"regions": None})
+            if data.persons is None and data.content_rating is None:
+                data = None
         if data is None:
             continue
         try:

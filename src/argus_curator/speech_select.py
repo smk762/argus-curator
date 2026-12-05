@@ -250,17 +250,17 @@ def decide(
     languages = set(speech.languages) if speech.languages else None
 
     eligible: list[ClipResult] = []
+    hard: set[str] = set()
     for c in clips:
-        if (hard := hard_exclusion(c)) is not None:
-            keep_reason[c.rel_path] = hard
+        if (hard_reason := hard_exclusion(c)) is not None:
+            keep_reason[c.rel_path] = hard_reason
+            hard.add(c.rel_path)
         elif c.rel_path in excluded:
             keep_reason[c.rel_path] = excluded[c.rel_path]
         elif not c.transcript:
             keep_reason[c.rel_path] = "no-transcript"
         elif c.score < req.min_score:
             keep_reason[c.rel_path] = "below-score"
-        elif c.is_duplicate and not req.keep_similar:
-            keep_reason[c.rel_path] = f"similar-to:{c.duplicate_of}"
         elif speakers is not None and speaker_id(c) not in speakers:
             keep_reason[c.rel_path] = "speaker-excluded"
         elif accents is not None and c.accent not in accents:
@@ -273,6 +273,19 @@ def decide(
             keep_reason[c.rel_path] = "language-mismatch"
         else:
             eligible.append(c)
+
+    # A duplicate goes only while its original stays. When the request leaves the
+    # original out, the best eligible duplicate stands in for it, so the content
+    # keeps one copy; a hard exclusion (an under-18 speaker) never lets a copy in.
+    if not req.keep_similar:
+        stood_in: set[str] = set()
+        for c in sorted((c for c in eligible if c.is_duplicate), key=lambda c: (-c.score, c.rel_path)):
+            original = c.duplicate_of
+            if original in keep_reason and original not in hard and original not in stood_in:
+                stood_in.add(original)
+            else:
+                keep_reason[c.rel_path] = f"similar-to:{original}"
+        eligible = [c for c in eligible if c.rel_path not in keep_reason]
 
     # Per speaker: a floor on their hours, then a cap, best clips first.
     kept: list[ClipResult] = []
