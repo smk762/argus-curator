@@ -16,6 +16,12 @@ fails a scan: a failed image keeps ``None``, and after
 ``MAX_FAILURES_WITHOUT_SUCCESS`` failures with no success the server is taken
 to be down (:func:`remote.check_all`).
 
+The wire is read by a tolerant local parser of puppet's ``PoseResult`` and
+``PoseSetStats`` (``puppet_version`` major 1), sent over cortex's
+``moderation._http`` helpers. The stage runs after faces, and the face hint is
+turned into the EXIF-upright frame puppet reads. Clusters are scan-level;
+counting shares within a selection is the UIs' job.
+
 Puppet's ``/pose`` never calls curator, so the two can run side by side; each
 takes its own argus-iris GPU lease.
 """

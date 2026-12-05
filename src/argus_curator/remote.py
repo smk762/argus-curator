@@ -15,6 +15,12 @@ peer (``ARGUS_NUDENET_URL``), each from the process environment and then the
 suite file. ``off`` in curator's own variable turns a suite-wide server off for
 curator. A value that is not an absolute http(s) URL is never "not configured":
 it counts as set and fails the scan, naming the variable and never the value.
+
+Peers: ``nudenet``, ``erax``, ``watermark``, ``singguard``, ``puppet``. Read a
+server URL only through :func:`peer_base` / :class:`RemoteService`, never from
+``os.environ``. ``discover=True`` (asking the suite directory) is not passed
+(docs/adr/0012). ``settings.apply()`` is not called: curator reads no shared
+value straight from ``os.environ``.
 """
 
 from __future__ import annotations
