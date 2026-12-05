@@ -3,11 +3,15 @@ services:
     build:
       context: .
       args:
-        # The CUDA image (the services below reserve the GPU for it). CURATOR_GPU=0
-        # in .env builds the CPU image instead, for a host with no NVIDIA runtime.
+        # The CUDA image (the services below reserve the GPU for it). A host with
+        # no NVIDIA runtime adds docker-compose.cpu.yaml (COMPOSE_FILE in .env),
+        # which builds the CPU image and drops the GPU reservation.
         GPU: ${CURATOR_GPU:-1}
     ports:
-      - "${CURATOR_PORT:-8101}:8101"
+      # Loopback only unless .env says otherwise: the API writes to and deletes
+      # from the mounted dataset. CURATOR_BIND=0.0.0.0 publishes it on the LAN
+      # for a UI or peer on another host (the write-guard still gates writes).
+      - "${CURATOR_BIND:-127.0.0.1}:${CURATOR_PORT:-8101}:8101"
     # How the suite finds this service (argus-cortex's discovery labels): argus-iris's
     # node agents read them and list curator in the suite directory as peer "curator".
     labels:
@@ -75,7 +79,7 @@ services:
       # name the same lock file in it. ARGUS_GPU_COORDINATOR is an override for a
       # host with no broker (`lease`: the host lock alone); leave it unset when a
       # broker URL is set, since an explicit value wins over the URL. A CPU build
-      # (CURATOR_GPU=0) never takes a lease.
+      # (docker-compose.cpu.yaml, or CURATOR_GPU=0) never takes a lease.
       - ARGUS_GPU_COORDINATOR=${ARGUS_GPU_COORDINATOR-}
       - ARGUS_GPU_LEASE_PATH=/run/argus-gpu/argus-gpu.lock
       - ARGUS_GPU_LEASE_TIMEOUT_S=${ARGUS_GPU_LEASE_TIMEOUT_S:-300}

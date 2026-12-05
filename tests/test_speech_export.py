@@ -383,6 +383,39 @@ def test_unlabelled_accents_never_set_the_accent_balance() -> None:
     assert (kept.count("br"), kept.count("pt"), kept.count(None)) == (3, 3, 1)
 
 
+def test_a_duplicate_stands_in_for_an_original_the_request_leaves_out() -> None:
+    def row(name: str, speaker: str, score: float, dup_of: str | None = None, age: str | None = None) -> ClipResult:
+        return ClipResult(
+            rel_path=name, abs_path=f"/x/{name}", passed=True, score=score, transcript="hi", duration_s=1.0,
+            speaker=speaker, age=age, is_duplicate=dup_of is not None, duplicate_of=dup_of,
+        )  # fmt: skip
+
+    clips = [
+        row("a.wav", "s1", 0.9),
+        row("a2.wav", "s2", 0.8, "a.wav"),
+        row("a3.wav", "s2", 0.7, "a.wav"),
+        row("b.wav", "s2", 0.9),
+        row("b2.wav", "s2", 0.8, "b.wav"),
+        row("m.wav", "s2", 0.9, age="teens"),
+        row("m2.wav", "s2", 0.8, "m.wav"),
+    ]
+
+    def plan(**speech: object):  # noqa: ANN202
+        return speech_select.plan_speech_selection(clips, ExportRequest(dest=".", speech={**CORPUS, **speech}))
+
+    everyone = plan()
+    assert {c.rel_path for c in everyone.chosen} == {"a.wav", "b.wav"}
+    assert everyone.keep_reason["a2.wav"] == "similar-to:a.wav"
+
+    # s1 is filtered out, so the best copy of a.wav stands in for it, and only one copy does.
+    only_s2 = plan(speakers=["s2"])
+    assert {c.rel_path for c in only_s2.chosen} == {"a2.wav", "b.wav"}
+    assert only_s2.keep_reason["a3.wav"] == "similar-to:a.wav"
+    assert only_s2.keep_reason["b2.wav"] == "similar-to:b.wav"
+    # A copy of a clip no request may keep never stands in for it.
+    assert only_s2.keep_reason["m2.wav"] == "similar-to:m.wav"
+
+
 def test_max_keep_takes_speakers_in_turn(tmp_path: Path) -> None:
     summary = _scan(_corpus(tmp_path))
     req = ExportRequest(dest=".", speech=CORPUS, max_keep=9)

@@ -7,7 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **For operators.** Compose publishes the API on `127.0.0.1` unless `.env` sets `CURATOR_BIND` (`0.0.0.0` for
+  a UI or peer on another host). Before, it listened on every interface, and the API deletes from the mounted
+  dataset.
+
 ### Fixed
+
+- `docker-compose.cpu.yaml` (`COMPOSE_FILE=docker-compose.yaml:docker-compose.cpu.yaml` in `.env`) builds the CPU
+  image without the GPU reservation. Before, `CURATOR_GPU=0` changed the image, but the reservation still stopped
+  `docker compose up` on a host with no NVIDIA runtime.
+- `--xmp-sources` keeps a sidecar's face regions when one of them is not curator's (drawn in a photo app), and
+  writes the names and content rating beside them. Before, curator's regions replaced them.
+- A speech selection drops a near-duplicate clip only while its original is kept. When a request filter, the
+  consent gate or `min_score` leaves the original out, the best eligible copy stands in for it. A copy of an
+  under-18 speaker's clip still never does. Before, both were lost.
+- `.env.example` no longer sets `CURATOR_CACHE_DIR` to one developer's home directory.
 
 - A `mode="move"` export of a source that is a relative symlink now links the destination to the resolved
   target. Before, the link was moved with its text unchanged, so it dangled from the export folder and the source

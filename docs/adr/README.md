@@ -36,5 +36,6 @@ The records below were backfilled from `CLAUDE.md` and merged PRs (#257), and ac
 | [0010](0010-select-and-export-share-one-plan.md) | Select and export run one `plan_selection`, and a split never puts a group in both parts | accepted | 2026-11-18 |
 | [0011](0011-take-body-pose-from-argus-puppet-over-http.md) | Take body pose from argus-puppet over HTTP, and never let it fail a scan | accepted | 2026-11-21 |
 | [0012](0012-find-servers-through-cortex-peer-urls.md) | Find detector servers through cortex's `peer_url`: curator's variable first, `off` to opt out | accepted | 2026-11-23 |
+| [0013](0013-publish-the-api-on-loopback-and-take-the-gpu-by-override.md) | Publish the API on loopback unless `.env` opens it, and drop the GPU by a compose override | proposed | 2026-12-05 |
 
 `0000-template.md` is cortex's template, not a decision; its link to ADR-0001 points at cortex's record.

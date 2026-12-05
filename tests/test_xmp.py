@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from argus_cortex.moderation.nudenet import MIN_REPORTED_SCORE
-from argus_cortex.xmp import XmpData, read_xmp, sidecar_path, write_xmp
+from argus_cortex.xmp import XmpData, XmpRegion, XmpRegions, read_xmp, sidecar_path, write_xmp
 
 from argus_curator import scan_folder
 from argus_curator.export import export_selection, write_source_sidecars, xmp_data
@@ -241,6 +241,20 @@ def test_write_source_sidecars_keeps_cropped_regions_off_the_original(tmp_path: 
     assert read_xmp(plain.abs_path).regions is not None
     merged = read_xmp(cropped.abs_path)
     assert merged.regions is None and merged.persons == ["Ada"]
+
+
+def test_write_source_sidecars_keeps_regions_drawn_by_hand(tmp_path: Path) -> None:
+    """A photo app's own face region survives --xmp-sources; curator's own regions are refreshed."""
+    drawn = _image(tmp_path / "drawn.png", nsfw=_nsfw(), faces=[_face("face_1")])
+    hand = XmpRegions(width=1000, height=500, regions=[XmpRegion(x=0.8, y=0.5, w=0.1, h=0.2, name="Mum")])
+    write_xmp(drawn.abs_path, XmpData(regions=hand))
+    ours = _image(tmp_path / "ours.png", nsfw=_nsfw(), faces=[_face("face_1")])
+    assert write_source_sidecars([ours]) == 1  # unnamed regions, from an earlier run
+
+    assert write_source_sidecars([drawn, ours], {"face_1": "Ada"}) == 2
+    kept = read_xmp(drawn.abs_path)
+    assert kept.regions == hand and kept.persons == ["Ada"] and kept.content_rating == "safe"
+    assert [region.name for region in read_xmp(ours.abs_path).regions.regions] == ["Ada"]
 
 
 def test_face_names_are_validated() -> None:

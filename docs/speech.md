@@ -407,7 +407,11 @@ before anything is transferred, and the scan stays saved. As with images, the
 CLI has no move gate: it is your own shell.
 
 **Selection.** A clip is kept when it passed, has a transcript, scores at
-least `min_score` and isn't a near-duplicate (unless `keep_similar`). Then:
+least `min_score` and isn't a near-duplicate of a clip that is kept (unless
+`keep_similar`). When a filter below, the consent gate or `min_score` leaves the
+original out, its best eligible copy stands in for it (the rest stay
+`similar-to:<rel_path>`). A copy of a clip no request may keep (an under-18
+speaker's) never does. Then:
 
 | `speech` field | Effect | Keep reason |
 |---|---|---|
