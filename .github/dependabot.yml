@@ -6,3 +6,6 @@ updates:
     schedule:
       interval: monthly
     target-branch: dev
+    # Wait a week after a release before proposing it: a compromised or broken release is usually caught by then.
+    cooldown:
+      default-days: 7
