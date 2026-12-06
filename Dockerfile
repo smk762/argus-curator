@@ -44,5 +44,16 @@ RUN --mount=type=cache,target=/root/.cache/pip \
         python -m pip install "certifi>=2026.10.19" ".[server,cli,faces]"; \
     fi
 
+# Run unprivileged (uid/gid 1000, the usual first host user, as argus-lens does), so the
+# bind-mounted caches, dataset and export folder stay writable without a chown. Caches live
+# under HOME: compose mounts them at /home/curator/*. The suite file's group (8120) comes
+# from compose's group_add.
+RUN groupadd --gid 1000 curator \
+    && useradd --uid 1000 --gid 1000 --create-home --home-dir /home/curator --shell /usr/sbin/nologin curator \
+    && mkdir -p /home/curator/.cache/argus_curator /home/curator/.cache/huggingface /home/curator/.insightface \
+    && chown -R curator:curator /home/curator
+ENV HOME=/home/curator
+USER curator
+
 EXPOSE 8101
 CMD ["argus-curator", "serve", "--host", "0.0.0.0", "--port", "8101", "--cors"]

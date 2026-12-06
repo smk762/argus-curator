@@ -22,19 +22,21 @@ services:
     environment:
       # The peer label above, reported back in GET /health.
       - ARGUS_PEER=curator
+      # The image runs as uid 1000 with HOME=/home/curator; the caches below are mounted there.
+      - HOME=/home/curator
       - CURATOR_SOURCE_PATH=/data/images
       - CURATOR_EXPORT_PATH=/data/out
-      - CURATOR_CACHE_DIR=/root/.cache/argus_curator/scans
-      - HF_HOME=/root/.cache/huggingface
+      - CURATOR_CACHE_DIR=/home/curator/.cache/argus_curator/scans
+      - HF_HOME=/home/curator/.cache/huggingface
       # Browser origins allowed to call the API (defaults to localhost:3000).
       # - CURATOR_CORS_ORIGINS=https://studio.example.com
       # Face-attribute ONNX models (see `argus-curator fairface-convert` / `mivolo-convert`).
-      - ARGUS_CURATOR_FAIRFACE_MODEL=/root/.cache/argus_curator/models/fairface_res34_race7.onnx
-      - ARGUS_CURATOR_MIVOLO_MODEL=/root/.cache/argus_curator/models/mivolo_v2_d1_384.onnx
+      - ARGUS_CURATOR_FAIRFACE_MODEL=/home/curator/.cache/argus_curator/models/fairface_res34_race7.onnx
+      - ARGUS_CURATOR_MIVOLO_MODEL=/home/curator/.cache/argus_curator/models/mivolo_v2_d1_384.onnx
       # Places365 scene tags (see `argus-curator places365-convert`).
-      - ARGUS_CURATOR_PLACES365_MODEL=/root/.cache/argus_curator/models/places365_resnet18.onnx
+      - ARGUS_CURATOR_PLACES365_MODEL=/home/curator/.cache/argus_curator/models/places365_resnet18.onnx
       # Fashionpedia garment detector (see `argus-curator garments-convert`).
-      - ARGUS_CURATOR_GARMENTS_MODEL=/root/.cache/argus_curator/models/yolos_fashionpedia.onnx
+      - ARGUS_CURATOR_GARMENTS_MODEL=/home/curator/.cache/argus_curator/models/yolos_fashionpedia.onnx
       # The detector servers. Each URL is curator's own variable here, else the
       # suite-wide ARGUS_<PEER>_URL (ARGUS_NUDENET_URL, ARGUS_ERAX_URL,
       # ARGUS_WATERMARK_URL, ARGUS_SINGGUARD_URL, ARGUS_PUPPET_URL) from the suite
@@ -99,10 +101,13 @@ services:
       # Output mount for exported datasets + manifests.
       - ${CURATOR_OUTPUT_PATH:-./out}:/data/out
       # Persist scan cache + InsightFace model downloads across rebuilds.
-      - ~/.cache/argus_curator:/root/.cache/argus_curator
-      - ~/.cache/huggingface:/root/.cache/huggingface
-      - ~/.insightface:/root/.insightface
+      - ~/.cache/argus_curator:/home/curator/.cache/argus_curator
+      - ~/.cache/huggingface:/home/curator/.cache/huggingface
+      - ~/.insightface:/home/curator/.insightface
       # The host-wide GPU lease's lock directory, shared by every argus service.
+      # The image runs as uid 1000, so the directory must be writable by it: create
+      # it before the first `up` (`install -d -m 1777 /tmp/argus-gpu`), or Docker
+      # creates it root-owned 755 and the lease can't create its lock file.
       - ${ARGUS_GPU_LOCK_DIR:-/tmp/argus-gpu}:/run/argus-gpu
       # The suite file: what every Argus service on this host shares (the broker
       # URL and token, the suite-wide detector URLs), read after the environment
