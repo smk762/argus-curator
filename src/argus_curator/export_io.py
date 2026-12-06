@@ -143,6 +143,12 @@ def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
             raise shutil.SameFileError(f"{dst} is the source file")
         return
     if mode == "move":
+        # Resolve a link source before dst changes: a source linking through dst
+        # (src -> dst -> X) would otherwise resolve to dst itself once dst is
+        # unlinked, and dst would end up a link to itself.
+        target = src.resolve() if src.is_symlink() else None
+        if target is not None and target == dst.parent.resolve() / dst.name:
+            raise shutil.SameFileError(f"{src} resolves to {dst}")
         if dst.is_symlink():
             # A link left by an earlier symlink export: across filesystems shutil.move
             # falls back to copy2, which would write through it onto the link's target.
@@ -151,12 +157,12 @@ def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
             # src is a link to the file at dst (a symlink export moved back into its
             # source): renaming it over dst would replace the data with a link to itself.
             raise shutil.SameFileError(f"{dst} is the source file")
-        if src.is_symlink():
+        if target is not None:
             # Renaming the link keeps its text, and a relative target would then
             # resolve against dst's folder and dangle. Link dst to the resolved
             # target (as mode="symlink" does), then drop the source link.
             tmp = dst.with_name(f".{dst.name}.{secrets.token_hex(8)}.tmp")
-            tmp.symlink_to(src.resolve())
+            tmp.symlink_to(target)
             try:
                 os.replace(tmp, dst)
             except BaseException:

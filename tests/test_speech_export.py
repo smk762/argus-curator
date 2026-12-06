@@ -416,6 +416,20 @@ def test_a_duplicate_stands_in_for_an_original_the_request_leaves_out() -> None:
     assert only_s2.keep_reason["m2.wav"] == "similar-to:m.wav"
 
 
+def test_a_duplicate_stands_in_for_an_original_missing_from_the_scan() -> None:
+    def row(name: str, score: float, dup_of: str | None = None) -> ClipResult:
+        return ClipResult(
+            rel_path=name, abs_path=f"/x/{name}", passed=True, score=score, transcript="hi", duration_s=1.0,
+            speaker="s1", is_duplicate=dup_of is not None, duplicate_of=dup_of,
+        )  # fmt: skip
+
+    # gone.wav names no clip here (its row was dropped): one copy keeps the content.
+    clips = [row("c2.wav", 0.8, "gone.wav"), row("c3.wav", 0.7, "gone.wav"), row("d.wav", 0.9)]
+    plan = speech_select.plan_speech_selection(clips, ExportRequest(dest=".", speech=CORPUS))
+    assert {c.rel_path for c in plan.chosen} == {"c2.wav", "d.wav"}
+    assert plan.keep_reason["c3.wav"] == "similar-to:gone.wav"
+
+
 def test_max_keep_takes_speakers_in_turn(tmp_path: Path) -> None:
     summary = _scan(_corpus(tmp_path))
     req = ExportRequest(dest=".", speech=CORPUS, max_keep=9)

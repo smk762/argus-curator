@@ -71,9 +71,9 @@ def test_manifest_rows_carry_target_profile(dataset: Path, tmp_path: Path) -> No
     assert row["target_profile"]["target_category"] == "identity"
 
 
-def test_min_score_threshold_excludes_with_reason(dataset: Path) -> None:
+def test_min_score_threshold_excludes_with_reason(dataset: Path, tmp_path: Path) -> None:
     summary = scan_folder(dataset)
-    req = ExportRequest(scan_id=summary.scan_id, dest="/tmp/unused", min_score=1.1)
+    req = ExportRequest(scan_id=summary.scan_id, dest=str(tmp_path / "unused"), min_score=1.1)
     selected, keep_reason = decide_selection(summary.results, req, summary.config.diversity_weight)
     assert selected == []
     assert summary.results
@@ -83,16 +83,16 @@ def test_min_score_threshold_excludes_with_reason(dataset: Path) -> None:
     assert passing and all(keep_reason[rel] == "below-score" for rel in passing)
 
 
-def test_duplicates_excluded_unless_keep_similar(dataset: Path) -> None:
+def test_duplicates_excluded_unless_keep_similar(dataset: Path, tmp_path: Path) -> None:
     summary = scan_folder(dataset)
-    req = ExportRequest(scan_id=summary.scan_id, dest="/tmp/unused", min_score=0.0, keep_similar=False)
+    req = ExportRequest(scan_id=summary.scan_id, dest=str(tmp_path / "unused"), min_score=0.0, keep_similar=False)
     selected, keep_reason = decide_selection(summary.results, req, summary.config.diversity_weight)
     sel_rel = {r.rel_path for r in selected}
     dup = next(r for r in summary.results if r.is_duplicate)
     assert dup.rel_path not in sel_rel
     assert keep_reason[dup.rel_path].startswith("similar-to:")
 
-    req_keep = ExportRequest(scan_id=summary.scan_id, dest="/tmp/unused", min_score=0.0, keep_similar=True)
+    req_keep = ExportRequest(scan_id=summary.scan_id, dest=str(tmp_path / "unused"), min_score=0.0, keep_similar=True)
     selected_keep, _ = decide_selection(summary.results, req_keep, summary.config.diversity_weight)
     assert dup.rel_path in {r.rel_path for r in selected_keep}
 
@@ -230,6 +230,32 @@ def test_moving_a_relative_link_leaves_a_link_that_still_resolves(tmp_path: Path
     assert dst.resolve() == (tmp_path / "originals" / "img.png").resolve()
     assert not src.is_symlink() and not src.exists()
     assert (tmp_path / "originals" / "img.png").read_bytes() == b"png"
+
+
+def test_moving_a_link_through_a_link_at_dst_keeps_the_chain_target(tmp_path: Path) -> None:
+    """src -> dst -> X moved onto dst leaves dst linking X, never a link to itself."""
+    (tmp_path / "x.png").write_bytes(b"png")
+    dst = tmp_path / "out" / "img.png"
+    dst.parent.mkdir()
+    dst.symlink_to(tmp_path / "x.png")
+    src = tmp_path / "src" / "img.png"
+    src.parent.mkdir()
+    src.symlink_to(dst)
+    transfer_one(src, dst, "move")
+    assert dst.resolve() == (tmp_path / "x.png").resolve()
+    assert dst.read_bytes() == b"png"
+    assert not src.is_symlink()
+
+
+def test_moving_a_link_to_a_missing_dst_is_refused(tmp_path: Path) -> None:
+    """A source linking at dst itself (nothing behind it) is refused, never made a self-link."""
+    dst = tmp_path / "out" / "img.png"
+    src = tmp_path / "src" / "img.png"
+    src.parent.mkdir()
+    src.symlink_to(dst)
+    with pytest.raises(shutil.SameFileError):
+        transfer_one(src, dst, "move")
+    assert src.is_symlink() and not dst.is_symlink()
 
 
 def test_moving_a_link_back_onto_its_own_target_keeps_the_data(tmp_path: Path) -> None:

@@ -191,6 +191,20 @@ def test_caption_handoff_logs_the_host_never_the_url(tmp_path: Path, monkeypatch
     assert [e["host"] for e in logs if e["event"] == "caption_handoff_failed"] == ["lens"]
 
 
+def test_a_failed_caption_handoff_never_logs_the_url_its_error_quotes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failing_fetch(url: str, **_: object) -> None:
+        raise httpx.ConnectError(f"could not reach {url}")
+
+    monkeypatch.setattr(cortex_net, "fetch", failing_fetch)
+    monkeypatch.setenv("CURATOR_CAPTION_ALLOWED_HOSTS", "lens")
+    with capture_logs() as logs:
+        assert _post_manifest_to_lens(_manifest(tmp_path), "http://user:hunter2@lens:8100/caption?t=s3cret") is False
+    assert "hunter2" not in repr(logs) and "s3cret" not in repr(logs)
+    assert [e["host"] for e in logs if e["event"] == "caption_handoff_failed"] == ["lens"]
+
+
 def test_caption_handoff_does_not_follow_a_redirect(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[httpx.Request] = []
 
