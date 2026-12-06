@@ -1,6 +1,8 @@
 # Published curator, plus scan batches and the one-scan-at-a-time list.
 # The package version stays 0.4.0; only these modules are replaced.
 FROM ghcr.io/smk762/argus-curator:latest
+# The site-packages edits below need root; it then drops back to uid 1000, as the Dockerfile runs.
+USER root
 COPY src/argus_curator/scanner.py /usr/local/lib/python3.12/site-packages/argus_curator/scanner.py
 COPY src/argus_curator/faces.py /usr/local/lib/python3.12/site-packages/argus_curator/faces.py
 COPY src/argus_curator/remote.py /usr/local/lib/python3.12/site-packages/argus_curator/remote.py
@@ -11,3 +13,4 @@ COPY src/argus_curator/nsfw.py /usr/local/lib/python3.12/site-packages/argus_cur
 COPY src/argus_curator/guard.py /usr/local/lib/python3.12/site-packages/argus_curator/guard.py
 COPY src/argus_curator/server/app.py /usr/local/lib/python3.12/site-packages/argus_curator/server/app.py
 RUN python -c "import pathlib; root=pathlib.Path('/usr/local/lib/python3.12/site-packages/argus_curator'); [path.unlink() for path in root.rglob('*.pyc')]"
+USER 1000:1000

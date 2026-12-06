@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **For operators.** The image runs as uid/gid 1000 (`curator`, `HOME=/home/curator`), not root, as argus-lens
+  does. Compose mounts the caches at `/home/curator/.cache/argus_curator`, `/home/curator/.cache/huggingface` and
+  `/home/curator/.insightface`. Before the first `up` of the new image, give uid 1000 what the root container wrote:
+  `sudo chown -R 1000:1000 ~/.cache/argus_curator ~/.cache/huggingface ~/.insightface` and the export folder
+  (`CURATOR_OUTPUT_PATH`), and keep the dataset (`CURATOR_SOURCE_PATH`) writable by it for uploads and move
+  exports. The GPU lock directory must be writable too (`install -d -m 1777 /tmp/argus-gpu`).
 - **For operators.** Compose publishes the API on `127.0.0.1` unless `.env` sets `CURATOR_BIND` (`0.0.0.0` for
   a UI or peer on another host). Before, it listened on every interface, and the API deletes from the mounted
   dataset.
