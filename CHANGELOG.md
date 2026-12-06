@@ -29,6 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A speech selection drops a near-duplicate clip only while its original is kept. When a request filter, the
   consent gate or `min_score` leaves the original out, the best eligible copy stands in for it. A copy of an
   under-18 speaker's clip still never does. Before, both were lost.
+- The same stand-in applies when the original is not in the scan at all (its row was dropped). Before, every copy
+  was dropped and the content was lost.
+- A `mode="move"` export of a link that points through a link already at the destination (`src -> dst -> X`)
+  leaves `dst` linking `X`. Before, `dst` became a link to itself. A link that points at `dst` with nothing behind
+  it is refused.
+- A failed caption hand-off logs the exception's type, not its text, which could quote the full `caption_url`
+  (credentials or a query token).
 - `.env.example` no longer sets `CURATOR_CACHE_DIR` to one developer's home directory.
 
 - A `mode="move"` export of a source that is a relative symlink now links the destination to the resolved

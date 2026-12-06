@@ -664,7 +664,8 @@ def _post_manifest_to_lens(manifest_path: Path, caption_url: str) -> bool:
             timeout=30.0,
         )
     except Exception as exc:
-        logger.warning("caption_handoff_failed", host=host, error=str(exc))
+        # The exception's text can quote the URL (credentials, a query token): log its type only.
+        logger.warning("caption_handoff_failed", host=host, error=type(exc).__name__)
         return False
     if not reply.ok:
         logger.warning("caption_handoff_failed", host=host, error=f"{host} answered {reply.status}")

@@ -275,13 +275,15 @@ def decide(
             eligible.append(c)
 
     # A duplicate goes only while its original stays. When the request leaves the
-    # original out, the best eligible duplicate stands in for it, so the content
-    # keeps one copy; a hard exclusion (an under-18 speaker) never lets a copy in.
+    # original out, or the original is not in *clips* at all, the best eligible
+    # duplicate stands in for it, so the content keeps one copy; a hard exclusion
+    # (an under-18 speaker) never lets a copy in.
     if not req.keep_similar:
         stood_in: set[str] = set()
+        originals = {c.rel_path for c in eligible if not c.is_duplicate}
         for c in sorted((c for c in eligible if c.is_duplicate), key=lambda c: (-c.score, c.rel_path)):
             original = c.duplicate_of
-            if original in keep_reason and original not in hard and original not in stood_in:
+            if original not in originals and original not in hard and original not in stood_in:
                 stood_in.add(original)
             else:
                 keep_reason[c.rel_path] = f"similar-to:{original}"
