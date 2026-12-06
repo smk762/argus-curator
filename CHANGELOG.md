@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
 - **For operators.** The image runs as uid/gid 1000 (`curator`, `HOME=/home/curator`), not root, as argus-lens
   does. Compose mounts the caches at `/home/curator/.cache/argus_curator`, `/home/curator/.cache/huggingface` and
   `/home/curator/.insightface`. Before the first `up` of the new image, give uid 1000 what the root container wrote:
