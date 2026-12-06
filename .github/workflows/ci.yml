@@ -8,7 +8,12 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Only a PR's superseded run is cancelled: every commit pushed to dev or main runs to completion.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The called argus-ci workflows read the repository only (each declares contents: read itself).
+permissions:
+  contents: read
 
 jobs:
   ci:
