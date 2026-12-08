@@ -103,6 +103,8 @@ class WatermarkClient:
         below 500 does. The message leaves the URL out, as it can hold a credential.
         """
         parts = urlsplit(self.url)
+        if parts.scheme not in ("http", "https"):
+            return "is not an http(s) URL"
         health = parts._replace(path=parts.path.removesuffix("/infer") + "/health", query="")
         url, headers = _split_credentials(urlunsplit(health))
         try:

@@ -929,3 +929,10 @@ def test_a_cache_check_with_no_evaluations_draws_no_conclusion() -> None:
     text = guard_eval.summarise_cache_check(data)
     assert "No evaluations were recorded" in text
     assert "depends on how much of the prompt was cached" not in text
+
+
+def test_http_json_opens_only_http_urls(tmp_path: Path) -> None:
+    answer = tmp_path / "answer.json"
+    answer.write_text('{"models": []}')
+    with pytest.raises(ValueError, match="not an http"):
+        guard_eval._http_json(answer.as_uri())

@@ -20,6 +20,7 @@ import io
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import numpy as np
 import structlog
@@ -166,6 +167,8 @@ def tag_images(
 def fetch_weights(arch: str) -> Path:
     """Download (once) and verify the published checkpoint for *arch*."""
     url, expected = WEIGHTS[arch]
+    if urlsplit(url).scheme not in ("http", "https"):
+        raise ModelUnavailable(f"refusing to download {url}: not an http(s) URL")
     dest = MODEL_DIR / "src" / url.rsplit("/", 1)[1]
     if not (dest.is_file() and sha256(dest) == expected):
         dest.parent.mkdir(parents=True, exist_ok=True)
