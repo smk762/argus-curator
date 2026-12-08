@@ -266,6 +266,13 @@ def test_health_follows_the_configured_path_and_credentials(health_server: tuple
     assert state["auth"][0].startswith("Basic ")
 
 
+def test_health_check_opens_only_http_urls(tmp_path: Path) -> None:
+    (tmp_path / "health").write_text("{}")
+    client = watermarks.WatermarkClient("http://watermark:8080")
+    client.url = (tmp_path / "infer").as_uri()  # a file: URL whose /health exists
+    assert client.unreachable() == "is not an http(s) URL"
+
+
 @pytest.mark.parametrize("path", ["/scan/folder", "/scan/folder/stream"])
 def test_server_refuses_a_scan_while_the_detector_is_down(
     folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str

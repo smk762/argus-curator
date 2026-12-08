@@ -157,6 +157,17 @@ def test_fetch_weights_refuses_a_bad_download(monkeypatch: pytest.MonkeyPatch, t
     assert not any(tmp_path.rglob("*.pth.tar*"))  # nothing unverified left behind
 
 
+def test_fetch_weights_opens_only_http_urls(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def _no_open(url, timeout):  # pragma: no cover - must not be reached
+        raise AssertionError(f"opened {url}")
+
+    monkeypatch.setattr(scenes, "MODEL_DIR", tmp_path)
+    monkeypatch.setitem(scenes.WEIGHTS, "resnet18", ("file:///etc/passwd", "0" * 64))
+    monkeypatch.setattr(scenes.urllib.request, "urlopen", _no_open)
+    with pytest.raises(runtime.ModelUnavailable, match="not an http"):
+        scenes.fetch_weights("resnet18")
+
+
 def test_scan_summary_without_scenes_config_still_loads() -> None:
     """Scans cached before scene tagging existed have no scenes_config."""
     from argus_curator.models import FaceConfig, ScanConfig, TargetProfile

@@ -138,6 +138,7 @@ import sys
 import tempfile
 import time
 import tomllib
+import urllib.parse
 import urllib.request
 from collections import Counter
 from collections.abc import Callable
@@ -472,6 +473,8 @@ def _sha(text: str | bytes) -> str:
 
 def _http_json(url: str, body: dict | None = None, timeout: float = 10.0) -> Any:
     """GET (or POST *body* to) *url* and decode the JSON answer. Raises OSError or ValueError."""
+    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+        raise ValueError(f"not an http(s) URL: {url!r}")
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - operator-given URL
