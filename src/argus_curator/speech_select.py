@@ -175,12 +175,21 @@ def _best_first(clips: Sequence[ClipResult]) -> list[ClipResult]:
     return sorted(clips, key=lambda c: (-c.score, c.rel_path))
 
 
+def _speaker_key(clip: ClipResult) -> str:
+    return speaker_id(clip) or f"clip:{clip.rel_path}"
+
+
 def _by_speaker(clips: Sequence[ClipResult]) -> dict[str, list[ClipResult]]:
     """Clips by speaker id, best first; a clip with no speaker is a speaker of its own."""
     out: dict[str, list[ClipResult]] = {}
     for c in _best_first(clips):
-        out.setdefault(speaker_id(c) or f"clip:{c.rel_path}", []).append(c)
+        out.setdefault(_speaker_key(c), []).append(c)
     return out
+
+
+def _content(clip: ClipResult) -> str:
+    """The recording a clip is a copy of: its original, or itself."""
+    return (clip.duplicate_of or clip.rel_path) if clip.is_duplicate else clip.rel_path
 
 
 def _round_robin(queues: Sequence[list[ClipResult]], fits) -> list[ClipResult]:
@@ -274,24 +283,91 @@ def decide(
         else:
             eligible.append(c)
 
-    # A duplicate goes only while its original stays. When the request leaves the
-    # original out, or the original is not in *clips* at all, the best eligible
-    # duplicate stands in for it, so the content keeps one copy; a hard exclusion
-    # (an under-18 speaker) never lets a copy in.
-    if not req.keep_similar:
-        stood_in: set[str] = set()
-        originals = {c.rel_path for c in eligible if not c.is_duplicate}
-        for c in sorted((c for c in eligible if c.is_duplicate), key=lambda c: (-c.score, c.rel_path)):
-            original = c.duplicate_of
-            if original not in originals and original not in hard and original not in stood_in:
-                stood_in.add(original)
-            else:
-                keep_reason[c.rel_path] = f"similar-to:{original}"
-        eligible = [c for c in eligible if c.rel_path not in keep_reason]
+    # Copies of a recording the hard exclusions or the consent gate left out never stand in for it.
+    blocked = hard | excluded.keys()
+    # The caps and the per-speaker floor run on one copy of each recording. A
+    # pass that leaves a recording with no copy, or a speaker under the floor,
+    # puts those clips *out* and runs again, so the recording's next copy can
+    # stand in and the floor holds on what is kept. *out* only grows, so this ends.
+    out: dict[str, str] = {}
+    while True:
+        reasons: dict[str, str] = {}
+        live = [c for c in eligible if c.rel_path not in out]
+        pool = live if req.keep_similar else _one_copy_each(live, blocked, reasons)
+        kept = _capped(pool, speech, req, reasons)
+        more = _left_out(eligible, pool, kept, blocked, reasons, speech)
+        if not more.keys() - out.keys():
+            break
+        out.update(more)
+    keep_reason.update(out)
+    keep_reason.update(reasons)
 
+    chosen = _best_first(kept)
+    for c in chosen:
+        keep_reason[c.rel_path] = ""
+    return chosen, keep_reason
+
+
+def _one_copy_each(live: Sequence[ClipResult], blocked: set[str], reasons: dict[str, str]) -> list[ClipResult]:
+    """*live* with one copy of each recording, labelling the rest ``similar-to``.
+
+    A duplicate goes only while its original stays. When the original is left
+    out (by the request, or by an earlier pass's caps), or is not in the scan
+    at all, the best live duplicate stands in for it, so the recording keeps one
+    copy; an original in *blocked* (an under-18 speaker, or consent) never lets a copy in.
+    """
+    stood_in: set[str] = set()
+    originals = {c.rel_path for c in live if not c.is_duplicate}
+    for c in sorted((c for c in live if c.is_duplicate), key=lambda c: (-c.score, c.rel_path)):
+        original = c.duplicate_of
+        if original not in originals and original not in blocked and original not in stood_in:
+            stood_in.add(original)
+        else:
+            reasons[c.rel_path] = f"similar-to:{original}"
+    return [c for c in live if c.rel_path not in reasons]
+
+
+def _left_out(
+    eligible: Sequence[ClipResult],
+    pool: Sequence[ClipResult],
+    kept: Sequence[ClipResult],
+    blocked: set[str],
+    reasons: Mapping[str, str],
+    speech: SpeechSelection,
+) -> dict[str, str]:
+    """The clips the next pass leaves out, with their reasons; empty when this pass's *kept* stands.
+
+    A speaker whose kept hours fall under ``min_hours_per_speaker`` goes
+    whole. A recording the caps left with no copy, while a copy dropped only
+    as ``similar-to`` remains, gives up the copies the caps dropped so that one can stand in.
+    """
+    more: dict[str, str] = {}
+    if speech.min_hours_per_speaker is not None:
+        floor = speech.min_hours_per_speaker * _SECONDS_PER_HOUR
+        short = {who for who, of in _by_speaker(kept).items() if sum(_seconds(c) for c in of) < floor}
+        more.update({c.rel_path: "speaker-under-min-hours" for c in eligible if _speaker_key(c) in short})
+    kept_ids = {c.rel_path for c in kept}
+    in_pool = {c.rel_path for c in pool}
+    copies: dict[str, list[ClipResult]] = {}
+    for c in eligible:
+        copies.setdefault(_content(c), []).append(c)
+    for content, members in copies.items():
+        if content in blocked or any(c.rel_path in kept_ids for c in members):
+            continue
+        dropped = [c for c in members if c.rel_path in in_pool]
+        if any(reasons.get(c.rel_path, "").startswith("similar-to:") for c in members):
+            for c in dropped:
+                more.setdefault(c.rel_path, reasons[c.rel_path])
+    return more
+
+
+def _capped(
+    pool: Sequence[ClipResult], speech: SpeechSelection, req: ExportRequest, keep_reason: dict[str, str]
+) -> list[ClipResult]:
+    """What the per-speaker floor and cap, the accent caps and ``max_keep`` leave of *pool*."""
     # Per speaker: a floor on their hours, then a cap, best clips first.
     kept: list[ClipResult] = []
-    for clips_of in _by_speaker(eligible).values():
+    for clips_of in _by_speaker(pool).values():
         total = sum(_seconds(c) for c in clips_of)
         if speech.min_hours_per_speaker is not None and total < speech.min_hours_per_speaker * _SECONDS_PER_HOUR:
             keep_reason.update(dict.fromkeys((c.rel_path for c in clips_of), "speaker-under-min-hours"))
@@ -352,10 +428,7 @@ def decide(
         keep_reason.update({c.rel_path: "max-keep" for c in kept if c.rel_path not in taken})
         kept = take
 
-    chosen = _best_first(kept)
-    for c in chosen:
-        keep_reason[c.rel_path] = ""
-    return chosen, keep_reason
+    return kept
 
 
 def split_speakers(chosen: Sequence[ClipResult], req: ExportRequest) -> dict[str, SplitPart]:
