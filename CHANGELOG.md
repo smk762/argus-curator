@@ -51,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The release workflow publishes one image at a time (a `concurrency` group per image), and only the newest final
+  release moves `latest`. Before, a cortex dispatch that had resolved an older tag could finish after a newer tag's
+  run and point `latest` (and its `X.Y` tags) back at the older image. A dispatch for a tag that is no longer the
+  newest now pushes nothing.
 - `docker-compose.cpu.yaml` (`COMPOSE_FILE=docker-compose.yaml:docker-compose.cpu.yaml` in `.env`) builds the CPU
   image without the GPU reservation. Before, `CURATOR_GPU=0` changed the image, but the reservation still stopped
   `docker compose up` on a host with no NVIDIA runtime.
