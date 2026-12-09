@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-09
+
 ### Security
 
 - **Breaking, for operators: every write route needs `ARGUS_CURATOR_API_TOKEN` on a server that isn't bound to
@@ -1886,7 +1888,8 @@ Initial release — the curation stage of the Argus suite
   pagination and export-by-id.
 - Docker image (GHCR) and `docker compose` deployment.
 
-[Unreleased]: https://github.com/smk762/argus-curator/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-curator/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/smk762/argus-curator/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/smk762/argus-curator/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/smk762/argus-curator/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/smk762/argus-curator/compare/v0.22.0...v0.23.0
