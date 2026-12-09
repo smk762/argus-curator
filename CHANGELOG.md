@@ -15,10 +15,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/home/curator/.insightface`. Before the first `up` of the new image, give uid 1000 what the root container wrote:
   `sudo chown -R 1000:1000 ~/.cache/argus_curator ~/.cache/huggingface ~/.insightface` and the export folder
   (`CURATOR_OUTPUT_PATH`), and keep the dataset (`CURATOR_SOURCE_PATH`) writable by it for uploads and move
-  exports. The GPU lock directory must be writable too (`install -d -m 1777 /tmp/argus-gpu`).
+  exports. The GPU lock directory must be reachable too (`root:argus 2770`, below).
 - **For operators.** Compose publishes the API on `127.0.0.1` unless `.env` sets `CURATOR_BIND` (`0.0.0.0` for
   a UI or peer on another host). Before, it listened on every interface, and the API deletes from the mounted
   dataset.
+
+- **The GPU lock directory moves to `/run/argus-gpu`, `root:argus` mode `2770`** (argus-cortex
+  [#294](https://github.com/smk762/argus-cortex/issues/294), [#316](https://github.com/smk762/argus-cortex/pull/316),
+  ADR-0014). The compose default for `ARGUS_GPU_LOCK_DIR` and `.env.example` change from `/tmp/argus-gpu`, and
+  `docs/gpu.md` says how to make it. A world-writable directory let any local account hold the lock and stall
+  every GPU job on the host; cortex still accepts one, with a warning.
+  **Upgrading:** create the directory with the tmpfiles.d line `d /run/argus-gpu 2770 root argus -` in
+  `/etc/tmpfiles.d/argus-gpu.conf`, then `sudo systemd-tmpfiles --create /etc/tmpfiles.d/argus-gpu.conf`
+  (`sudo groupadd --gid 8120 argus` first if the host lacks the group). If `.env` sets
+  `ARGUS_GPU_LOCK_DIR=/tmp/argus-gpu`, change it to `/run/argus-gpu`. Every GPU service on the host (curator,
+  lens, forge, retina) must switch together, or they lock different files and stop excluding each other.
 
 ### Fixed
 
