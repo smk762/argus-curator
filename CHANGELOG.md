@@ -51,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `places365-convert`'s weight download writes to a temp file of its own, so two fetches at once no longer share
+  one `.part` file, and a transfer that breaks (a timeout, a reset) leaves nothing behind on disk.
 - The release workflow publishes one image at a time (a `concurrency` group per image), and only the newest final
   release moves `latest`. Before, a cortex dispatch that had resolved an older tag could finish after a newer tag's
   run and point `latest` (and its `X.Y` tags) back at the older image. A dispatch for a tag that is no longer the
