@@ -196,7 +196,7 @@ while the variable is empty, is refused with 400 before anything is transferred.
 token, `LENS_API_TOKEN` or else `ARGUS_LENS_API_TOKEN` (argus-cortex `peers.peer_auth_headers`), which a lens off
 loopback requires; it is kept back over plain `http://` to a host that is neither loopback nor listed in
 `ARGUS_PLAIN_HTTP_KEY_HOSTS` (so `http://lens:8100` needs `ARGUS_PLAIN_HTTP_KEY_HOSTS=lens`). A POST is never re-sent to a redirect; a hand-off that
-fails after the export leaves `captioned: false` and logs the host only. `carry_sidecars` and `run_stats` are
+fails after the export leaves `captioned: false` and logs the host only. A `401` from lens is logged as a token that was missing (none set, or kept back over plain http) or didn't match lens's; a `503` as a lens with no `LENS_API_TOKEN` of its own (or a busy one). The token itself is never logged. `carry_sidecars` and `run_stats` are
 covered in [Sidecars and run stats](sidecars.md), and every filter field in its
 feature's page ([Face attributes](face-attributes.md), [Scene tags](scene-tags.md),
 [Garments](garments.md), [Nudity detection](nudity.md),

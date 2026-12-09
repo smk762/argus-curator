@@ -36,6 +36,9 @@ from argus_cortex.moderation import (  # re-exported: part of curator's wire con
 )
 from argus_cortex.moderation.nudenet import MIN_REPORTED_SCORE
 from argus_cortex.moderation.policies import PolicyName
+from argus_cortex.pose_wire import Arms as _PoseArms
+from argus_cortex.pose_wire import Facing as _PoseFacing
+from argus_cortex.pose_wire import Stance as _PoseStance
 from argus_cortex.provenance import SHA256_PATTERN, Provenance
 from argus_cortex.taxonomy import (  # re-exported: the suite's one taxonomy, not a local copy
     SPEECH_CATEGORIES,  # noqa: F401
@@ -1014,9 +1017,10 @@ class ZeroShotResult(BaseModel):
 # argus-puppet's coarse body-pose labels (geometry rules, not a classifier;
 # "unknown" when the joints a rule needs are not confident). Facing is the
 # subject's as the camera sees it: "left" means they face the image's left.
-BodyStance = Literal["standing", "jumping", "crouching", "seated", "lying", "unknown"]
-BodyArms = Literal["up", "out", "down", "mixed", "unknown"]
-BodyFacing = Literal["front", "back", "left", "right", "unknown"]
+# argus-puppet's label values, as argus-cortex's pose_wire states them (the one copy every puppet reader shares).
+BodyStance = _PoseStance
+BodyArms = _PoseArms
+BodyFacing = _PoseFacing
 
 # How the body-pose stage went for one image (None = not checked: the stage was
 # off, or the image was rejected before it). "ok": a primary person was found

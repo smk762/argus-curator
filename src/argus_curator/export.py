@@ -660,16 +660,14 @@ def _post_manifest_to_lens(manifest_path: Path, caption_url: str) -> bool:
             "http://encode.invalid/",
             files={"manifest": (MANIFEST_NAME, manifest_path.read_bytes(), "application/x-ndjson")},
         )
+        # Lens's service token (ARGUS_LENS_API_TOKEN, or lens's older LENS_API_TOKEN): lens refuses a POST
+        # without it off loopback. Kept back over plain http to a host not in ARGUS_PLAIN_HTTP_KEY_HOSTS.
+        auth = peer_auth_headers("lens", caption_url, LENS_LEGACY_TOKEN_ENV)
         reply = fetch(
             caption_url,
             method="POST",
             content=encoded.read(),
-            # Lens's service token (ARGUS_LENS_API_TOKEN, or lens's older LENS_API_TOKEN): lens refuses a POST
-            # without it off loopback. Kept back over plain http to a host not in ARGUS_PLAIN_HTTP_KEY_HOSTS.
-            headers={
-                "Content-Type": encoded.headers["Content-Type"],
-                **peer_auth_headers("lens", caption_url, LENS_LEGACY_TOKEN_ENV),
-            },
+            headers={"Content-Type": encoded.headers["Content-Type"], **auth},
             allow_hosts=caption_allowed_hosts(),
             timeout=30.0,
         )
@@ -678,9 +676,24 @@ def _post_manifest_to_lens(manifest_path: Path, caption_url: str) -> bool:
         logger.warning("caption_handoff_failed", host=host, error=type(exc).__name__)
         return False
     if not reply.ok:
-        logger.warning("caption_handoff_failed", host=host, error=f"{host} answered {reply.status}")
+        logger.warning("caption_handoff_failed", host=host, error=_lens_refusal(host, reply.status, bool(auth)))
         return False
     return True
+
+
+def _lens_refusal(host: str, status: int, sent_token: bool) -> str:
+    """Why lens refused the hand-off, naming the token when its status says so (lens ADR-0020); never the token."""
+    names = f"{LENS_LEGACY_TOKEN_ENV} or ARGUS_LENS_API_TOKEN"
+    if status == 401 and sent_token:
+        return f"{host} answered 401: lens refused the token sent ({names} does not match lens's)"
+    if status == 401:
+        return (
+            f"{host} answered 401: no token was sent (set {names}; over plain http the host must also be in "
+            "ARGUS_PLAIN_HTTP_KEY_HOSTS)"
+        )
+    if status == 503:
+        return f"{host} answered 503: lens is busy, or has no LENS_API_TOKEN of its own and refuses every write"
+    return f"{host} answered {status}"
 
 
 def export_selection(

@@ -64,6 +64,18 @@ def _person(*, primary: bool, labels: dict[str, str] | None = None) -> dict[str,
     return person
 
 
+_MODEL = {"sha256": "0" * 64, "license": "Apache-2.0", "bytes": 1}
+ESTIMATOR = {
+    "name": "topdown",
+    "detector": {"name": "yolox_m", **_MODEL},
+    "pose": {"name": "dwpose-l-384x288", **_MODEL},
+    "provider": "CPUExecutionProvider",
+    "package_version": "1.1.0",
+    "det_threshold": 0.3,
+    "nms_iou": 0.45,
+}
+
+
 def _pose(people: list[dict[str, Any]], primary: int | None, *, version: str = "1.1", **extra: Any) -> dict[str, Any]:
     return {
         "puppet_version": version,
@@ -74,7 +86,7 @@ def _pose(people: list[dict[str, Any]], primary: int | None, *, version: str = "
         "layout": "coco_wholebody_133",
         "people": people,
         "primary": primary,
-        "estimator": {"name": "topdown"},
+        "estimator": ESTIMATOR,
         **extra,
     }
 
@@ -109,12 +121,18 @@ class FakePuppet:
         return self.stats_answer
 
 
+def _item(image: str, *, usable: bool, cluster: int | None = None, **extra: Any) -> dict[str, Any]:
+    """A PoseSetItem: a usable one is placed (cluster and xy), an unusable one is not."""
+    return {"image": image, "usable": usable, "cluster": cluster, "xy": [0.0, 0.0] if usable else None, **extra}
+
+
 def _stats(items: list[dict[str, Any]], clusters: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
     return {
+        "params": {},
         "puppet_version": "1.1",
         "count": len(items),
         "usable": sum(1 for i in items if i.get("usable")),
-        "comparable_pairs": 1,
+        "comparable_pairs": (lambda n: n * (n - 1) // 2)(sum(1 for i in items if i.get("usable"))),
         "comparable_share": 1.0,
         "diversity": 0.42,
         "mean_pairwise_distance": 0.3,
@@ -211,9 +229,9 @@ def test_the_scan_records_labels_and_scan_level_clusters(puppet: FakePuppet) -> 
     }
     puppet.stats_answer = _stats(
         [
-            {"image": "a.png", "usable": True, "cluster": 0, "labels": STANDING},
-            {"image": "b.png", "usable": True, "cluster": 0, "labels": STANDING},
-            {"image": "c.png", "usable": True, "cluster": 1, "labels": SEATED},
+            _item("a.png", usable=True, cluster=0, labels=STANDING),
+            _item("b.png", usable=True, cluster=0, labels=STANDING),
+            _item("c.png", usable=True, cluster=1, labels=SEATED),
         ],
         [
             {"id": 0, "size": 2, "share": 0.6667, "medoid": "a.png"},
@@ -243,7 +261,7 @@ def test_the_scan_records_labels_and_scan_level_clusters(puppet: FakePuppet) -> 
 def test_a_1_0_server_gets_its_labels_from_the_stats_items(puppet: FakePuppet) -> None:
     puppet.poses = {10: _pose([_person(primary=True)], 0, version="1.0")}
     puppet.stats_answer = _stats(
-        [{"image": "a.png", "usable": True, "cluster": 0, "labels": SEATED}],
+        [_item("a.png", usable=True, cluster=0, labels=SEATED)],
         [{"id": 0, "size": 1, "share": 1.0, "medoid": "a.png"}],
         puppet_version="1.0",
     )
@@ -270,9 +288,9 @@ def test_no_person_several_people_and_an_unusable_pose(puppet: FakePuppet) -> No
     }
     puppet.stats_answer = _stats(
         [
-            {"image": "a.png", "usable": False, "cluster": None},
-            {"image": "b.png", "usable": True, "cluster": 0, "labels": STANDING},
-            {"image": "c.png", "usable": False, "cluster": None, "labels": {"arms": "up"}},
+            _item("a.png", usable=False),
+            _item("b.png", usable=True, cluster=0, labels=STANDING),
+            _item("c.png", usable=False, labels={"arms": "up"}),
         ],
         [{"id": 0, "size": 1, "share": 1.0, "medoid": "b.png"}],
     )
@@ -371,7 +389,7 @@ def test_a_failed_image_keeps_none_and_the_rest_are_posed(puppet: FakePuppet) ->
         30: ValueError("anything at all"),
     }
     puppet.stats_answer = _stats(
-        [{"image": "b.png", "usable": True, "cluster": 0, "labels": STANDING}],
+        [_item("b.png", usable=True, cluster=0, labels=STANDING)],
         [{"id": 0, "size": 1, "share": 1.0, "medoid": "b.png"}],
     )
     summary = _scan(THREE)
@@ -412,21 +430,29 @@ def test_a_garbled_stats_answer_never_fails_the_scan(puppet: FakePuppet) -> None
     assert summary.results[0].pose_cluster is None and summary.results[0].pose_labels is not None
 
 
-def test_a_stats_item_whose_image_is_not_a_string_is_skipped() -> None:
-    """A list or object for "image" is unhashable: it must be skipped like any
-    other malformed row, not raise TypeError out of the stats step."""
+def test_a_malformed_stats_answer_is_refused_whole_never_read_in_part() -> None:
+    """cortex's PoseSetStats is the contract: an item whose "image" is not a string refuses the whole answer
+    (the scan is then not clustered), rather than skipping that item or raising TypeError out of the stats step."""
     row = ImageResult(rel_path="a.png", abs_path="/d/a.png", passed=True, pose_check="ok")
     pose = PoseSummary()
     answer = _stats(
         [
-            {"image": ["a.png"], "usable": True, "cluster": 0},
-            {"image": {"a": 1}, "usable": True, "cluster": 0},
-            {"image": "a.png", "usable": True, "cluster": 0, "labels": STANDING},
+            {"image": ["a.png"], "usable": True, "cluster": 0, "xy": [0.0, 0.0]},
+            _item("a.png", usable=True, cluster=0, labels=STANDING),
         ],
         [{"id": 0, "size": 1, "share": 1.0, "medoid": "a.png"}],
     )
-    bodypose.apply_stats([row], pose, answer)
-    assert row.pose_cluster == 0 and row.pose_check == "ok"
+    with pytest.raises(bodypose.PoseCheckFailed, match=r"items\.0\.image"):
+        bodypose.apply_stats([row], pose, answer)
+    assert row.pose_cluster is None and pose.clusters == []
+
+
+def test_a_wire_error_names_the_field_and_never_a_value() -> None:
+    bad = _pose([_person(primary=True)], 0)
+    bad["people"][0]["keypoints"] = [[MARK, 7.0, 1.5]] * 133
+    with pytest.raises(bodypose.PoseCheckFailed, match="people.0.keypoints") as exc:
+        bodypose.parse_pose(bad)
+    assert str(MARK) not in str(exc.value)
 
 
 # --- what persists ----------------------------------------------------------
@@ -435,7 +461,7 @@ def test_a_stats_item_whose_image_is_not_a_string_is_skipped() -> None:
 def _clustered_scan(puppet: FakePuppet):
     puppet.poses = {r: _pose([_person(primary=True, labels=STANDING)], 0) for r in (10, 20, 30)}
     puppet.stats_answer = _stats(
-        [{"image": k, "usable": True, "cluster": 0, "labels": STANDING} for k in ("a.png", "b.png", "c.png")],
+        [_item(k, usable=True, cluster=0, labels=STANDING) for k in ("a.png", "b.png", "c.png")],
         [{"id": 0, "size": 3, "share": 1.0, "medoid": "b.png"}],
     )
     return _scan(THREE)
