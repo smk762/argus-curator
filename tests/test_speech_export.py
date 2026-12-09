@@ -416,6 +416,52 @@ def test_a_duplicate_stands_in_for_an_original_the_request_leaves_out() -> None:
     assert only_s2.keep_reason["m2.wav"] == "similar-to:m.wav"
 
 
+def _clip(
+    name: str, speaker: str, score: float, seconds: float = 1.0, dup_of: str | None = None, accent: str | None = None
+) -> ClipResult:
+    return ClipResult(
+        rel_path=name, abs_path=f"/x/{name}", passed=True, score=score, transcript="hi", duration_s=seconds,
+        speaker=speaker, accent=accent, is_duplicate=dup_of is not None, duplicate_of=dup_of,
+    )  # fmt: skip
+
+
+def test_no_copy_stands_in_for_an_original_the_consent_gate_left_out() -> None:
+    clips = [_clip("a.wav", "s1", 0.9), _clip("a2.wav", "s1", 0.8, dup_of="a.wav"), _clip("b.wav", "s1", 0.7)]
+    req = ExportRequest(dest=".", speech=CORPUS)
+    plan = speech_select.plan_speech_selection(clips, req, {"a.wav": "consent:other-speaker"})
+    assert [c.rel_path for c in plan.chosen] == ["b.wav"]
+    assert plan.keep_reason["a.wav"] == "consent:other-speaker"
+    assert plan.keep_reason["a2.wav"] == "similar-to:a.wav"
+
+
+def test_a_copy_stands_in_for_an_original_a_cap_left_out() -> None:
+    # s1's cap is 12 s: b (8 s) is best, so a (10 s) no longer fits, but its 3 s copy does.
+    clips = [
+        _clip("b.wav", "s1", 0.95, seconds=8),
+        _clip("a.wav", "s1", 0.9, seconds=10),
+        _clip("a2.wav", "s1", 0.8, seconds=3, dup_of="a.wav"),
+        _clip("a3.wav", "s1", 0.7, seconds=3, dup_of="a.wav"),
+    ]
+    req = ExportRequest(dest=".", speech={**CORPUS, "max_hours_per_speaker": 12 / 3600})
+    plan = speech_select.plan_speech_selection(clips, req)
+    assert [c.rel_path for c in plan.chosen] == ["b.wav", "a2.wav"]
+    assert plan.keep_reason["a.wav"] == "speaker-cap"
+    assert plan.keep_reason["a3.wav"] == "similar-to:a.wav"
+
+
+def test_the_speaker_floor_holds_on_what_the_caps_keep() -> None:
+    # One accent capped at 5 s, shared in turn: s1 would get 3 s and s2 2 s, under the 3 s floor.
+    clips = [_clip(f"{who}-{i}.wav", who, 0.9 - i / 10, accent="br") for who in ("s1", "s2") for i in range(4)]
+    req = ExportRequest(
+        dest=".", speech={**CORPUS, "min_hours_per_speaker": 3 / 3600, "max_hours_per_accent": 5 / 3600}
+    )
+    plan = speech_select.plan_speech_selection(clips, req)
+    assert {c.speaker for c in plan.chosen} == {"s1"}
+    assert len(plan.chosen) == 4  # s2's share goes back to s1
+    assert {plan.keep_reason[c.rel_path] for c in clips if c.speaker == "s2"} == {"speaker-under-min-hours"}
+    assert all(h >= 3 / 3600 for h in plan.stats.hours_by_speaker.values())
+
+
 def test_a_duplicate_stands_in_for_an_original_missing_from_the_scan() -> None:
     def row(name: str, score: float, dup_of: str | None = None) -> ClipResult:
         return ClipResult(
