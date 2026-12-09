@@ -45,7 +45,9 @@ def capped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient,
     monkeypatch.setenv("CURATOR_MAX_UPLOAD_MB", str(1 / 1024))
     root = tmp_path / "mount"
     root.mkdir()
-    return TestClient(create_app(cache_dir=str(tmp_path / "cache"), source_root=str(root))), root
+    return TestClient(
+        create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(root))
+    ), root
 
 
 def test_upload_under_the_cap_is_saved(capped: tuple[TestClient, Path]) -> None:
@@ -122,7 +124,7 @@ def test_faces_multipart_without_a_content_length_is_refused_unparsed(
 def test_a_bad_upload_cap_refuses_to_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.setenv("CURATOR_MAX_UPLOAD_MB", value)
     with pytest.raises(ValueError, match="CURATOR_MAX_UPLOAD_MB"):
-        create_app(cache_dir=str(tmp_path / "cache"))
+        create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"))
 
 
 # --- the caption hand-off ------------------------------------------------------
@@ -191,6 +193,20 @@ def test_caption_handoff_logs_the_host_never_the_url(tmp_path: Path, monkeypatch
     assert [e["host"] for e in logs if e["event"] == "caption_handoff_failed"] == ["lens"]
 
 
+def test_a_failed_caption_handoff_never_logs_the_url_its_error_quotes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failing_fetch(url: str, **_: object) -> None:
+        raise httpx.ConnectError(f"could not reach {url}")
+
+    monkeypatch.setattr(cortex_net, "fetch", failing_fetch)
+    monkeypatch.setenv("CURATOR_CAPTION_ALLOWED_HOSTS", "lens")
+    with capture_logs() as logs:
+        assert _post_manifest_to_lens(_manifest(tmp_path), "http://user:hunter2@lens:8100/caption?t=s3cret") is False
+    assert "hunter2" not in repr(logs) and "s3cret" not in repr(logs)
+    assert [e["host"] for e in logs if e["event"] == "caption_handoff_failed"] == ["lens"]
+
+
 def test_caption_handoff_does_not_follow_a_redirect(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[httpx.Request] = []
 
@@ -223,7 +239,12 @@ def scanned(dataset: Path, tmp_path: Path) -> tuple[TestClient, Path, str]:
     exports = tmp_path / "exports"
     exports.mkdir()
     client = TestClient(
-        create_app(cache_dir=str(tmp_path / "cache"), source_root=str(dataset), export_root=str(exports))
+        create_app(
+            open_without_token=True,
+            cache_dir=str(tmp_path / "cache"),
+            source_root=str(dataset),
+            export_root=str(exports),
+        )
     )
     resp = client.post(
         "/scan/folder",

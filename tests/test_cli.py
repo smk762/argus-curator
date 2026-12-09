@@ -262,7 +262,7 @@ def test_serve_warns_when_bound_to_the_network(monkeypatch: pytest.MonkeyPatch) 
     result = runner.invoke(app, ["serve", "--host", "0.0.0.0"])
     assert result.exit_code == 0, result.output
     assert bound == ["0.0.0.0"]
-    assert "reachable from the network" in result.output
+    assert "ARGUS_CURATOR_API_TOKEN" in result.output and "503" in result.output
 
 
 @pytest.mark.parametrize("modality", ["image", "speech"])

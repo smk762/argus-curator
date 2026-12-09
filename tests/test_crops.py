@@ -161,7 +161,12 @@ def test_export_over_an_earlier_symlink_does_not_write_through_it(folder: Path, 
 
 
 def test_server_scans_with_crops_and_refuses_a_symlink_export(folder: Path, tmp_path: Path) -> None:
-    app = create_app(cache_dir=str(tmp_path / "cache"), source_root=str(folder), export_root=str(tmp_path / "exp"))
+    app = create_app(
+        open_without_token=True,
+        cache_dir=str(tmp_path / "cache"),
+        source_root=str(folder),
+        export_root=str(tmp_path / "exp"),
+    )
     client = TestClient(app)
     assert client.get("/health").json()["crops"] is True
 
@@ -228,7 +233,7 @@ def test_a_sidecar_that_cannot_be_looked_up_is_an_error_not_a_crash(
 
 
 def test_thumb_shows_the_frame_the_scan_saw(folder: Path, tmp_path: Path) -> None:
-    client = TestClient(create_app(cache_dir=str(tmp_path / "cache"), source_root=str(folder)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(folder)))
     body = client.post(
         "/scan/folder",
         json={"folder": "", "faces": {"enabled": False}, "nsfw": {"enabled": False}, "crops": {"enabled": True}},

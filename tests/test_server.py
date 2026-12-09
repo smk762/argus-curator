@@ -18,7 +18,7 @@ from argus_curator.server import create_app  # noqa: E402
 @pytest.fixture
 def client(tmp_path: Path) -> TestClient:
     """A rootless client — scan/export/upload must refuse on this one."""
-    app = create_app(cache_dir=str(tmp_path / "cache"))
+    app = create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"))
     return TestClient(app)
 
 
@@ -28,6 +28,7 @@ def contained(dataset: Path, tmp_path: Path) -> tuple[TestClient, Path]:
     exports = tmp_path / "exports"
     exports.mkdir()
     app = create_app(
+        open_without_token=True,
         cache_dir=str(tmp_path / "cache"),
         source_root=str(dataset),
         export_root=str(exports),
@@ -46,7 +47,7 @@ def test_health(client: TestClient) -> None:
 
 def test_health_reports_the_overlap_rule(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ARGUS_CURATOR_MINOR_EXPOSED", "overlap")
-    client = TestClient(create_app(cache_dir=str(tmp_path / "cache")))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache")))
     assert client.get("/health").json()["minor_exposed"] == "overlap"
 
 
@@ -55,7 +56,7 @@ def test_unknown_minor_exposed_mode_refuses_to_start(tmp_path: Path, monkeypatch
 
     monkeypatch.setenv("ARGUS_CURATOR_MINOR_EXPOSED", "off")
     with pytest.raises(MinorExposedConfigError):
-        create_app(cache_dir=str(tmp_path / "cache"))
+        create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"))
 
 
 def test_health_declares_manifest_version(client: TestClient) -> None:
@@ -73,7 +74,7 @@ def test_health_declares_manifest_version(client: TestClient) -> None:
 
 
 def test_folders_browse(dataset: Path, tmp_path: Path) -> None:
-    app = create_app(cache_dir=str(tmp_path / "c2"), source_root=str(dataset))
+    app = create_app(open_without_token=True, cache_dir=str(tmp_path / "c2"), source_root=str(dataset))
     client = TestClient(app)
 
     assert client.get("/health").json()["source_root"] == str(dataset.resolve())
@@ -106,7 +107,7 @@ def test_one_unreadable_folder_does_not_hide_its_siblings(
         return real_iterdir(self)
 
     monkeypatch.setattr(Path, "iterdir", iterdir)
-    client = TestClient(create_app(cache_dir=str(tmp_path / "c2"), source_root=str(dataset)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "c2"), source_root=str(dataset)))
     resp = client.get("/folders")
     assert resp.status_code == 200
     names = {f["name"] for f in resp.json()["folders"]}
@@ -127,7 +128,7 @@ def test_a_stale_child_mount_does_not_hide_its_siblings(
         return real_is_dir(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "is_dir", is_dir)
-    client = TestClient(create_app(cache_dir=str(tmp_path / "c2"), source_root=str(dataset)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "c2"), source_root=str(dataset)))
     resp = client.get("/folders")
     assert resp.status_code == 200
     names = {f["name"] for f in resp.json()["folders"]}
@@ -533,7 +534,9 @@ def _seed_delete_scan(tmp_path: Path) -> tuple[Path, Path]:
 def test_delete_removes_any_image_in_the_scan(tmp_path: Path) -> None:
     root, cache = _seed_delete_scan(tmp_path)
     minor, minor_b, adult = root / "minor.png", root / "minor-b.png", root / "adult.png"
-    client = TestClient(create_app(cache_dir=str(cache), source_root=str(root), allow_delete=True))
+    client = TestClient(
+        create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root), allow_delete=True)
+    )
     assert client.get("/health").json()["delete_any"] is True
     # All or nothing: one path outside the scan refuses the whole batch.
     refused = client.post("/scan/scan/delete", json={"rel_paths": ["minor.png", "stranger.png"]})
@@ -561,7 +564,7 @@ def test_delete_without_the_gate_takes_only_under_18_exposed(tmp_path: Path, mon
     monkeypatch.delenv("CURATOR_DEVMODE", raising=False)
     root, cache = _seed_delete_scan(tmp_path)
     minor, adult = root / "minor.png", root / "adult.png"
-    client = TestClient(create_app(cache_dir=str(cache), source_root=str(root)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root)))
     assert client.get("/health").json()["delete_any"] is False
     # One adult image in the batch refuses the whole batch.
     refused = client.post("/scan/scan/delete", json={"rel_paths": ["minor.png", "adult.png"]})
@@ -579,7 +582,7 @@ def test_delete_gate_opens_from_env(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     monkeypatch.delenv("CURATOR_DEVMODE", raising=False)
     monkeypatch.setenv(env, "1")
     root, cache = _seed_delete_scan(tmp_path)
-    client = TestClient(create_app(cache_dir=str(cache), source_root=str(root)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root)))
     assert client.get("/health").json()["delete_any"] is True
     resp = client.post("/scan/scan/delete", json={"rel_path": "adult.png"})
     assert resp.status_code == 200 and not (root / "adult.png").exists()
@@ -590,7 +593,9 @@ def test_delete_does_not_resurrect_rows_removed_while_it_ran(tmp_path: Path, mon
     from argus_curator.store import ScanStore
 
     root, cache = _seed_delete_scan(tmp_path)
-    client = TestClient(create_app(cache_dir=str(cache), source_root=str(root), allow_delete=True))
+    client = TestClient(
+        create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root), allow_delete=True)
+    )
     real_unlink = Path.unlink
 
     def unlink(self: Path, missing_ok: bool = False) -> None:
@@ -613,7 +618,7 @@ def test_image_block_holds_for_any_spelling_of_the_path(tmp_path: Path) -> None:
     root, cache = _seed_delete_scan(tmp_path)
     (root / "sub").mkdir()
     (root / "alias.png").symlink_to(root / "minor.png")
-    client = TestClient(create_app(cache_dir=str(cache), source_root=str(root)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root)))
     assert client.get("/image", params={"path": "adult.png", "scan_id": "scan"}).status_code == 200
     for params in (
         {"path": "minor.png", "scan_id": "scan"},
@@ -634,7 +639,7 @@ def test_image_block_fails_closed_on_a_scan_file_that_does_not_parse(tmp_path: P
     data = json.loads(scan_file.read_text())
     data["total"] = "not a number"  # another schema version, or a hand edit
     scan_file.write_text(json.dumps(data))
-    client = TestClient(create_app(cache_dir=str(cache), source_root=str(root)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root)))
     # Every file it names stays blocked.
     assert client.get("/image", params={"path": "minor.png"}).status_code == 403
     assert client.get("/image", params={"path": "minor-b.png"}).status_code == 403
@@ -642,7 +647,7 @@ def test_image_block_fails_closed_on_a_scan_file_that_does_not_parse(tmp_path: P
 
 def test_image_block_fails_closed_on_a_scan_file_that_names_nothing_legibly(tmp_path: Path) -> None:
     root, cache = _seed_delete_scan(tmp_path)
-    client = TestClient(create_app(cache_dir=str(cache), source_root=str(root)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root)))
     assert client.get("/image", params={"path": "adult.png"}).status_code == 200
     (cache / "truncated.json").write_text('{"scan_id": "truncated", "results": [{"rel_pa')
     # It could name any file, so none is served until it is fixed or deleted.
@@ -660,7 +665,7 @@ def test_image_block_sees_a_re_save_within_one_mtime_tick(tmp_path: Path) -> Non
     scan_file = cache / "scan.json"
     tick = 1_700_000_000 * 1_000_000_000  # a whole second, as a coarse filesystem stores it
     os.utime(scan_file, ns=(tick, tick))
-    client = TestClient(create_app(cache_dir=str(cache), source_root=str(root)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root)))
     assert client.get("/image", params={"path": "adult.png"}).status_code == 200
 
     store = ScanStore(cache)
@@ -681,7 +686,7 @@ def test_image_block_sees_a_same_size_edit_whose_mtime_was_restored(tmp_path: Pa
 
     root, cache = _seed_delete_scan(tmp_path)
     scan_file = cache / "scan.json"
-    client = TestClient(create_app(cache_dir=str(cache), source_root=str(root)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root)))
     assert client.get("/image", params={"path": "adult.png"}).status_code == 200
 
     before = scan_file.stat()
@@ -702,7 +707,7 @@ def test_image_block_retries_a_scan_file_it_could_not_read(tmp_path: Path, monke
 
     root, cache = _seed_delete_scan(tmp_path)
     scan_file = cache / "scan.json"
-    client = TestClient(create_app(cache_dir=str(cache), source_root=str(root)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root)))
     assert client.get("/image", params={"path": "adult.png"}).status_code == 200
 
     # A new version, so the next request has to read it. An explicit later mtime:
@@ -733,7 +738,7 @@ def test_thumb_of_an_under_18_exposed_frame_is_blurred_by_the_server(tmp_path: P
     board.putdata([255 if (x // 8 + y // 8) % 2 else 0 for y in range(64) for x in range(64)])
     for name in ("minor.png", "adult.png"):
         board.convert("RGB").save(root / name)
-    client = TestClient(create_app(cache_dir=str(cache), source_root=str(root)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root)))
 
     def spread(params: dict[str, str]) -> float:
         resp = client.get("/thumb", params=params)
@@ -761,7 +766,7 @@ def upload_setup(tmp_path: Path) -> tuple[TestClient, Path]:
     """A client with a tmp source root, plus that root's path."""
     root = tmp_path / "mount"
     root.mkdir()
-    app = create_app(cache_dir=str(tmp_path / "cache"), source_root=str(root))
+    app = create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(root))
     return TestClient(app), root
 
 
@@ -924,7 +929,7 @@ def test_scan_accepts_absolute_path_inside_root(contained: tuple[TestClient, Pat
 
 
 def test_export_requires_export_root(dataset: Path, tmp_path: Path) -> None:
-    app = create_app(cache_dir=str(tmp_path / "cache"), source_root=str(dataset))
+    app = create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(dataset))
     client = TestClient(app)
     scan_id = client.post("/scan/folder", json={"folder": "", "faces": {"enabled": False}}).json()["scan_id"]
     for endpoint in ("/export", "/export/stream"):
@@ -955,6 +960,7 @@ def test_export_move_allowed_with_flag(dataset: Path, tmp_path: Path) -> None:
     exports = tmp_path / "exports"
     exports.mkdir()
     app = create_app(
+        open_without_token=True,
         cache_dir=str(tmp_path / "cache"),
         source_root=str(dataset),
         export_root=str(exports),
@@ -972,7 +978,11 @@ def _move_client(dataset: Path, tmp_path: Path) -> tuple[TestClient, Path]:
     exports = tmp_path / "exports"
     exports.mkdir()
     app = create_app(
-        cache_dir=str(tmp_path / "cache"), source_root=str(dataset), export_root=str(exports), allow_move=True
+        open_without_token=True,
+        cache_dir=str(tmp_path / "cache"),
+        source_root=str(dataset),
+        export_root=str(exports),
+        allow_move=True,
     )
     return TestClient(app), exports
 
@@ -1114,7 +1124,7 @@ def test_health_reports_roots_and_move_gate(contained: tuple[TestClient, Path]) 
 
 
 def test_cors_defaults_to_localhost_not_wildcard(tmp_path: Path) -> None:
-    client = TestClient(create_app(cors=True, cache_dir=str(tmp_path / "cache")))
+    client = TestClient(create_app(open_without_token=True, cors=True, cache_dir=str(tmp_path / "cache")))
     ok = client.get("/health", headers={"Origin": "http://localhost:3000"})
     assert ok.headers.get("access-control-allow-origin") == "http://localhost:3000"
     evil = client.get("/health", headers={"Origin": "https://evil.example"})
@@ -1122,7 +1132,11 @@ def test_cors_defaults_to_localhost_not_wildcard(tmp_path: Path) -> None:
 
 
 def test_cors_explicit_origins(tmp_path: Path) -> None:
-    client = TestClient(create_app(cors_origins=["https://demo.argus.example"], cache_dir=str(tmp_path / "cache")))
+    client = TestClient(
+        create_app(
+            open_without_token=True, cors_origins=["https://demo.argus.example"], cache_dir=str(tmp_path / "cache")
+        )
+    )
     ok = client.get("/health", headers={"Origin": "https://demo.argus.example"})
     assert ok.headers.get("access-control-allow-origin") == "https://demo.argus.example"
     other = client.get("/health", headers={"Origin": "http://localhost:3000"})
@@ -1130,7 +1144,7 @@ def test_cors_explicit_origins(tmp_path: Path) -> None:
 
 
 def test_cors_wildcard_is_credentialless(tmp_path: Path) -> None:
-    client = TestClient(create_app(cors_allow_any=True, cache_dir=str(tmp_path / "cache")))
+    client = TestClient(create_app(open_without_token=True, cors_allow_any=True, cache_dir=str(tmp_path / "cache")))
     resp = client.get("/health", headers={"Origin": "https://anywhere.example"})
     assert resp.headers.get("access-control-allow-origin") == "*"
     assert "access-control-allow-credentials" not in resp.headers
@@ -1147,9 +1161,9 @@ def test_cors_explicit_star_never_reflects_with_credentials(
     """
     if via == "env":
         monkeypatch.setenv("CURATOR_CORS_ORIGINS", "*")
-        app = create_app(cache_dir=str(tmp_path / "cache"))
+        app = create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"))
     else:
-        app = create_app(cors_origins=["*"], cache_dir=str(tmp_path / "cache"))
+        app = create_app(open_without_token=True, cors_origins=["*"], cache_dir=str(tmp_path / "cache"))
     resp = TestClient(app).get("/health", headers={"Origin": "https://evil.example"})
     assert resp.headers.get("access-control-allow-origin") != "https://evil.example"
     assert resp.headers.get("access-control-allow-origin") == "*"
@@ -1159,7 +1173,7 @@ def test_cors_explicit_star_never_reflects_with_credentials(
 def test_cors_origins_from_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """CURATOR_CORS_ORIGINS is the deployment knob — cover its parsing."""
     monkeypatch.setenv("CURATOR_CORS_ORIGINS", " https://a.example , https://b.example ")
-    client = TestClient(create_app(cache_dir=str(tmp_path / "cache")))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache")))
     for origin in ("https://a.example", "https://b.example"):
         resp = client.get("/health", headers={"Origin": origin})
         assert resp.headers.get("access-control-allow-origin") == origin
@@ -1189,7 +1203,7 @@ def outside_scan(dataset: Path, tmp_path: Path) -> tuple[TestClient, str, Path]:
 
     exports = tmp_path / "exports"
     exports.mkdir()
-    app = create_app(cache_dir=str(cache), source_root=str(dataset), export_root=str(exports))
+    app = create_app(open_without_token=True, cache_dir=str(cache), source_root=str(dataset), export_root=str(exports))
     return TestClient(app), summary.scan_id, outside
 
 
@@ -1271,6 +1285,7 @@ def test_upload_from_allowlisted_origin_works(tmp_path: Path) -> None:
     root = tmp_path / "mount"
     root.mkdir()
     app = create_app(
+        open_without_token=True,
         cache_dir=str(tmp_path / "cache"),
         source_root=str(root),
         cors_origins=["https://studio.example"],
@@ -1294,7 +1309,7 @@ def test_upload_from_a_trusted_host_works(tmp_path: Path, monkeypatch: pytest.Mo
     root = tmp_path / "mount"
     root.mkdir()
     monkeypatch.setenv("CURATOR_TRUSTED_HOSTS", "morpheus, testserver")
-    client = TestClient(create_app(cache_dir=str(tmp_path / "cache"), source_root=str(root)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(root)))
     resp = _upload(client, headers={"Origin": "http://testserver"})
     assert resp.status_code == 200  # type: ignore[attr-defined]
     assert (root / "uploads" / "evil.png").is_file()
@@ -1304,7 +1319,7 @@ def test_upload_from_same_origin_on_localhost_works(tmp_path: Path) -> None:
     """localhost and IP literals cannot be rebound, so same-host writes there need no entry."""
     root = tmp_path / "mount"
     root.mkdir()
-    app = create_app(cache_dir=str(tmp_path / "cache"), source_root=str(root))
+    app = create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(root))
     client = TestClient(app, base_url="http://localhost:8101")
     resp = _upload(client, headers={"Origin": "http://localhost:8101"})
     assert resp.status_code == 200  # type: ignore[attr-defined]
@@ -1315,7 +1330,9 @@ def test_cors_any_does_not_grant_cross_site_writes(tmp_path: Path) -> None:
     """--cors-any is anonymous READ from anywhere, not a public upload target."""
     root = tmp_path / "mount"
     root.mkdir()
-    app = create_app(cache_dir=str(tmp_path / "cache"), source_root=str(root), cors_allow_any=True)
+    app = create_app(
+        open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(root), cors_allow_any=True
+    )
     client = TestClient(app)
     assert client.get("/health", headers={"Origin": "https://any.example"}).status_code == 200
     resp = _upload(client, headers={"Origin": "https://any.example"})
@@ -1355,7 +1372,9 @@ def test_refused_write_still_carries_cors_headers(tmp_path: Path) -> None:
     """
     root = tmp_path / "mount"
     root.mkdir()
-    app = create_app(cache_dir=str(tmp_path / "cache"), source_root=str(root), cors_allow_any=True)
+    app = create_app(
+        open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(root), cors_allow_any=True
+    )
     resp = _upload(TestClient(app), headers={"Origin": "https://any.example"})
     assert resp.status_code == 403  # type: ignore[attr-defined]
     assert resp.headers.get("access-control-allow-origin") == "*"  # type: ignore[attr-defined]
@@ -1372,6 +1391,7 @@ def test_wildcard_does_not_revoke_writes_from_a_named_origin(tmp_path: Path) -> 
     root = tmp_path / "mount"
     root.mkdir()
     app = create_app(
+        open_without_token=True,
         cache_dir=str(tmp_path / "cache"),
         source_root=str(root),
         cors_origins=["*", "https://studio.example"],
@@ -1411,19 +1431,19 @@ def test_wildcard_does_not_revoke_writes_from_a_named_origin(tmp_path: Path) -> 
 )
 def test_allow_move_env_parsing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str, expected: bool) -> None:
     monkeypatch.setenv("CURATOR_ALLOW_MOVE", value)
-    client = TestClient(create_app(cache_dir=str(tmp_path / "cache")))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache")))
     assert client.get("/health").json()["allow_move"] is expected
 
 
 def test_allow_move_env_defaults_off_when_unset(tmp_path: Path) -> None:
-    client = TestClient(create_app(cache_dir=str(tmp_path / "cache")))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache")))
     assert client.get("/health").json()["allow_move"] is False
 
 
 def test_allow_move_argument_overrides_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An explicit allow_move= wins; the env var is only the default."""
     monkeypatch.setenv("CURATOR_ALLOW_MOVE", "1")
-    client = TestClient(create_app(cache_dir=str(tmp_path / "cache"), allow_move=False))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), allow_move=False))
     assert client.get("/health").json()["allow_move"] is False
 
 
@@ -1898,7 +1918,9 @@ def test_faces_returns_estimates_and_writes_nothing(
 ) -> None:
     exports = tmp_path / "exports"
     exports.mkdir()
-    app = create_app(cache_dir=str(tmp_path / "cache"), source_root=str(dataset), export_root=str(exports))
+    app = create_app(
+        open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(dataset), export_root=str(exports)
+    )
     client = TestClient(app)
     before = {p.relative_to(dataset) for p in dataset.rglob("*")}
     _stub_detect(monkeypatch, [_face(34.2)])
@@ -1993,7 +2015,7 @@ def test_faces_503_with_retry_after_when_busy(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setattr("argus_curator.server.app.faces_available", lambda: True)
     monkeypatch.setattr("argus_curator.server.app.mivolo_available", lambda: True)
     monkeypatch.setattr("argus_curator.faces.detect_faces", detect)
-    with TestClient(create_app(cache_dir=str(tmp_path / "cache"))) as client:
+    with TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"))) as client:
         first: list = []
         worker = threading.Thread(target=lambda: first.append(client.post("/faces", content=_png_bytes())))
         worker.start()
@@ -2017,7 +2039,7 @@ def test_faces_third_call_503_at_default_limit(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr("argus_curator.server.app.faces_available", lambda: True)
     monkeypatch.setattr("argus_curator.server.app.mivolo_available", lambda: True)
     monkeypatch.setattr("argus_curator.faces.detect_faces", detect)
-    with TestClient(create_app(cache_dir=str(tmp_path / "cache"))) as client:
+    with TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"))) as client:
         held: list = []
 
         def hold() -> None:
@@ -2063,7 +2085,7 @@ async def test_faces_burst_does_not_queue_past_a_free_slot(tmp_path: Path, monke
     monkeypatch.setattr("argus_curator.server.app.faces_available", lambda: True)
     monkeypatch.setattr("argus_curator.server.app.mivolo_available", lambda: True)
     monkeypatch.setattr("argus_curator.faces.detect_faces", detect)
-    app = create_app(cache_dir=str(tmp_path / "cache"))
+    app = create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"))
     transport = httpx.ASGITransport(app=app)
     png = _png_bytes()
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
@@ -2334,7 +2356,7 @@ def _store_with_a_killed_scan(cache: Path, scan_id: str = "killed") -> None:
 def test_a_restart_drops_a_scan_the_server_died_during(tmp_path: Path) -> None:
     _store_with_a_killed_scan(tmp_path)
 
-    client = TestClient(create_app(cache_dir=tmp_path))
+    client = TestClient(create_app(open_without_token=True, cache_dir=tmp_path))
 
     assert client.get("/scans").json()["scans"] == []
     assert client.get("/scan/killed").status_code == 404
@@ -2369,7 +2391,7 @@ def test_a_restart_keeps_a_scan_cached_before_markers_existed(tmp_path: Path) ->
 
     ScanStore(tmp_path).save(_summary("older", "/data", total=3))
 
-    client = TestClient(create_app(cache_dir=tmp_path))
+    client = TestClient(create_app(open_without_token=True, cache_dir=tmp_path))
 
     assert [row["scan_id"] for row in client.get("/scans").json()["scans"]] == ["older"]
 
@@ -2425,7 +2447,7 @@ def test_a_scan_that_will_not_go_does_not_stop_the_server_or_the_others(
         return real_delete(self, scan_id)
 
     monkeypatch.setattr(ScanStore, "delete", delete)
-    client = TestClient(create_app(cache_dir=tmp_path))
+    client = TestClient(create_app(open_without_token=True, cache_dir=tmp_path))
 
     assert client.get("/health").status_code == 200
     assert client.app.state.scan_store.load("gone") is None

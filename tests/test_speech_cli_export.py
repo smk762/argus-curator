@@ -74,7 +74,9 @@ def test_cli_speech_export_writes_what_post_export_writes(tmp_path: Path, cache:
     assert "clips with their transcripts (held_out part of the split)" in result.output
     scan_id = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))["scan_id"]
 
-    client = TestClient(create_app(cache_dir=str(cache), source_root=str(root), export_root=str(exports)))
+    client = TestClient(
+        create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root), export_root=str(exports))
+    )
     body = {
         "scan_id": scan_id,
         "dest": "http",

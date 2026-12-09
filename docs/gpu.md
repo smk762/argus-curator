@@ -7,7 +7,14 @@ docker compose up --build
 ```
 
 Builds the CUDA image and gives it the GPU (it needs the NVIDIA container
-runtime). `CURATOR_GPU=0` in `.env` builds the CPU image instead. Releases
+runtime). On a host without it, add the CPU override in `.env`
+(`COMPOSE_FILE=docker-compose.yaml:docker-compose.cpu.yaml`): it builds the CPU
+image and drops the GPU reservation, which would otherwise stop `docker compose
+up`. `CURATOR_GPU=0` alone builds the CPU image but keeps the reservation. The
+API is published on `127.0.0.1` unless `CURATOR_BIND` says otherwise
+(`0.0.0.0` for a UI or peer on another host). The image binds `0.0.0.0` inside the
+container, so every write route answers `503` until `.env` sets `ARGUS_CURATOR_API_TOKEN`,
+whatever `CURATOR_BIND` says ([API token](http-api.md#api-token)). Releases
 publish both: `ghcr.io/smk762/argus-curator:<version>` (CPU) and
 `:<version>-gpu` / `:latest-gpu`. The GPU image installs `[gpu]`, with the CUDA
 13 and cuDNN 9 libraries as NVIDIA's pip wheels on the python-slim base, so the
@@ -35,9 +42,9 @@ load lease, so a cold start does not hold the GPU while weights hit the disk.
   URL, nothing is gated. Every argus process on the
   host must name the same `ARGUS_GPU_LEASE_PATH` on a shared directory.
   Containers have their own `/tmp`, so compose mounts `ARGUS_GPU_LOCK_DIR`
-  (`/tmp/argus-gpu` on the host) at `/run/argus-gpu` and uses
+  (`/run/argus-gpu` on the host) at `/run/argus-gpu` and uses
   `/run/argus-gpu/argus-gpu.lock`; argus-lens must mount the same host
-  directory and use the same file.
+  directory and use the same file. See [The lock directory](#the-lock-directory).
 - With the `[gpu]` extra (which brings NVML), the lease also waits until the card
   has the memory a model needs free, counted across every process on it, so
   ComfyUI or an Ollama-backed SingGuard on the same GPU are included. The
@@ -51,6 +58,34 @@ load lease, so a cold start does not hold the GPU while weights hit the disk.
   InsightFace. If `CUDAExecutionProvider` is missing, uninstall `onnxruntime`
   and reinstall `onnxruntime-gpu` (the GPU image does this and fails the build
   if CUDA is still absent).
+
+## The lock directory
+
+The host lock lives in `/run/argus-gpu`, owned `root:argus` (gid 8120) with mode
+`2770`, as argus-cortex keeps it ([cortex docs/gpu.md](https://github.com/smk762/argus-cortex/blob/dev/docs/gpu.md),
+ADR-0014). The setgid bit gives the lock file group `argus`, and cortex makes it
+`0660`. Compose adds the container to that group (`group_add: "8120"`). `/run`
+is emptied at boot, so a tmpfiles.d line makes the directory:
+
+```sh
+echo 'd /run/argus-gpu 2770 root argus -' | sudo tee /etc/tmpfiles.d/argus-gpu.conf
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/argus-gpu.conf
+```
+
+Create the group first if the host lacks it: `sudo groupadd --gid 8120 argus`.
+`/run/argus-gpu` is the only supported layout. A directory every user can write
+to (the old `/tmp/argus-gpu`, mode `1777`) is unsupported: any local account
+could take or remove the lock and stall every GPU job on the host. Cortex still
+takes a lock there and logs a warning, so an unmigrated host keeps running, but
+curator's compose, docs and tests assume `/run/argus-gpu`. Move before you next
+upgrade curator.
+
+**Moving from `/tmp/argus-gpu`.** Make `/run/argus-gpu` as above. Set
+`ARGUS_GPU_LOCK_DIR=/run/argus-gpu` in `.env` if it named `/tmp/argus-gpu` (the
+compose default is now `/run/argus-gpu`). Every GPU service on the host
+(curator, lens, forge, retina's `singguard` and `faces`) must name the same
+directory, so switch them together, restart them, then remove `/tmp/argus-gpu`
+and any tmpfiles.d line that made it.
 
 ## How much VRAM curator holds
 
@@ -72,7 +107,13 @@ now. Two settings keep that high-water mark close to the lease asks
 On release, each lease reports the VRAM the process holds as `peak_vram_mb`, so
 iris's leases table shows the real figure. NVML lists processes by host PID, so
 inside a container curator finds itself only with `pid: host` in compose.
-Without it nothing is reported.
+Without it nothing is reported, and the leases work the same.
+
+That report is optional, and compose leaves `pid: host` out. It costs isolation:
+the container shares the host's process namespace, so it sees every process on
+the host and their command lines, and can read the environment of, and signal,
+any process its user owns. Curator runs as uid 1000, so that is every process
+uid 1000 owns on the host. Add it only on a host where that is acceptable.
 
 ## The argus-iris GPU broker
 

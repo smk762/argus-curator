@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [dev, main]
 
+# The called suite check reads the repository only (it declares contents: read itself).
+permissions:
+  contents: read
+
 jobs:
   suite:
-    uses: smk762/argus-ci/.github/workflows/suite-check.yml@v1
+    uses: smk762/argus-ci/.github/workflows/suite-check.yml@9e68932e22d7dcaba7c0536e2385d20e6abcfdc0 # v1.0.0

@@ -137,7 +137,7 @@ def test_the_server_refuses_silero_without_the_model(tmp_path: Path, monkeypatch
     (tmp_path / "corpus").mkdir()
     clip(tmp_path / "corpus" / "a.wav")
     monkeypatch.setenv(silero.MODEL_ENV, str(tmp_path / "missing.onnx"))
-    client = TestClient(create_app(source_root=tmp_path, export_root=tmp_path / "out"))
+    client = TestClient(create_app(open_without_token=True, source_root=tmp_path, export_root=tmp_path / "out"))
     body = {
         "folder": "corpus",
         "target_profile": {"modality": "speech", "target_category": "voice"},

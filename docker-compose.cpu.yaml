@@ -1,0 +1,11 @@
+# For a host with no NVIDIA container runtime: the CPU image, with no GPU
+# reservation (docker-compose.yaml's would stop `docker compose up` there).
+# Add it in .env:
+#   COMPOSE_FILE=docker-compose.yaml:docker-compose.cpu.yaml
+# `!reset` needs Docker Compose 2.24 or later.
+services:
+  argus-curator:
+    build:
+      args:
+        GPU: "0"
+    deploy: !reset {}

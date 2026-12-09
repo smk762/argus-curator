@@ -123,7 +123,12 @@ def test_what_the_server_sends_has_every_field_the_schema_requires(dataset: Path
     exports = tmp_path / "exports"
     exports.mkdir()
     client = TestClient(
-        create_app(cache_dir=str(tmp_path / "cache"), source_root=str(dataset), export_root=str(exports))
+        create_app(
+            open_without_token=True,
+            cache_dir=str(tmp_path / "cache"),
+            source_root=str(dataset),
+            export_root=str(exports),
+        )
     )
     defs = wire_schema()["$defs"]
 

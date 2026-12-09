@@ -8,9 +8,25 @@ argus-curator serve --cors --port 8101 --source-root /data/images --export-root 
 ```
 
 It binds `127.0.0.1` unless `--host` says otherwise. `--host 0.0.0.0` (what the
-Docker image runs) puts the scan, export and delete endpoints on the network with
-no authentication: a request with no `Origin` (curl) passes the write guard, so
-expose it only on a network you trust.
+Docker image runs) puts the API on the network, and then every write needs the API token.
+
+## API token
+
+Every route that isn't a read (any method but `GET`, `HEAD` and `OPTIONS`: scan, select, `/faces`, cancel, purge,
+`DELETE /scan/{id}`, delete, upload and export) needs `Authorization: Bearer $ARGUS_CURATOR_API_TOKEN`. A missing or
+wrong token is a `401`. With the variable unset those routes answer `503` naming it, unless the server binds
+loopback (`localhost`, `127.0.0.0/8`, `::1`): a plain `argus-curator serve` stays open with no setup. Once the variable
+is set the token is required on loopback too, which is what to do behind a reverse proxy or tunnel on the same host.
+The Docker image binds `0.0.0.0` inside the container, so **every Docker deployment needs the token**, even one
+published on `127.0.0.1`. `GET` routes need none, and `/health` reports `api_token_required`. Curator has no `/admin`
+route, so nothing is exempt.
+
+The token is read on every request, from the environment or the suite file (`argus_cortex.settings`), so rotating it
+needs no restart; `ARGUS_CURATOR_API_TOKEN` is also the name a caller's `argus_cortex.peers.peer_token("curator")`
+reads, so one suite-file line configures curator and its callers. The token travels in clear over plain HTTP: put a
+TLS reverse proxy in front of a server reached across a network. The check is argus-cortex's `server.api_token`, one
+app-wide dependency; why: [ADR 0014](adr/0014-require-a-service-token-for-write-routes-off-loopback.md), cortex
+[ADR-0012](https://github.com/smk762/argus-cortex/blob/dev/docs/adr/0012-services-bind-loopback-by-default-write-routes-need-a-service-token-off-loopback.md).
 
 ## Roots, moves and deletes
 
@@ -43,7 +59,7 @@ since the stored path is data (see
 
 CORS is not a write boundary — `POST /upload` sends `multipart/form-data`, which
 browsers deliver with no preflight — so state-changing requests are additionally
-gated on `Origin`: it must be absent (curl, the CLI, server-to-server),
+gated on `Origin`, token or not: it must be absent (curl, the CLI, server-to-server),
 same-origin, or on the allow-list, else 403. `--cors-any` therefore permits
 anonymous reads from anywhere but no cross-site writes; name an origin with
 `--cors-origin` to let it write.
@@ -59,7 +75,7 @@ no port), or its writes get 403.
 
 | Route | Description |
 |---|---|
-| `GET  /health` | Liveness, as argus-cortex's `ServiceHealth` (`service`, `version`, `status`, `started_at`, `wire` with `manifest_version` and `speech_manifest_version`, `service_version`, `peer`, …) with curator's own fields beside it. `status` is `ok` whenever it answers: curator probes no detector server here (`GET /detectors` says which are configured). `GET /health?checks=0` is the same body, for container healthchecks and other services' probes. `faces` is true when `POST /faces` can run (InsightFace and MiVOLO). `minor_exposed` is the under-18 rule in use, `frame` or `overlap` (`ARGUS_CURATOR_MINOR_EXPOSED`). |
+| `GET  /health` | Liveness, as argus-cortex's `ServiceHealth` (`service`, `version`, `status`, `started_at`, `wire` with `manifest_version` and `speech_manifest_version`, `service_version`, `peer`, …) with curator's own fields beside it. `status` is `ok` whenever it answers: curator probes no detector server here (`GET /detectors` says which are configured). `GET /health?checks=0` is the same body, for container healthchecks and other services' probes. `api_token_required` says whether a write needs `ARGUS_CURATOR_API_TOKEN` now ([API token](#api-token)). `faces` is true when `POST /faces` can run (InsightFace and MiVOLO). `minor_exposed` is the under-18 rule in use, `frame` or `overlap` (`ARGUS_CURATOR_MINOR_EXPOSED`). |
 | `GET  /detectors` | `{ torch, cuda, clip, insightface, onnxruntime, fairface, mivolo, bodies, places365, garments, nudenet, erax, watermark, singguard, puppet, speech, dnsmos, speaker_model, … }` |
 | `POST /faces` | One image in memory (raw bytes or multipart), at most `CURATOR_MAX_UPLOAD_MB` (else 413). `{ source: mivolo, faces: [{ age_estimate_years, bbox }] }`. Writes nothing. |
 | `GET  /guard/policies` | Each SingGuard policy a scan can name: `{ singguard, policies: [{ name, recorded, source, text, error }] }` |
@@ -176,8 +192,11 @@ never the value. A puppet that is down or failing never fails the scan.
 through argus-cortex's `net.fetch`, and only to a host listed in
 `CURATOR_CAPTION_ALLOWED_HOSTS`, public or not (comma-separated `host`, any
 port, or `host:port`, e.g. `lens:8100`). Any other host, or any `caption_url`
-while the variable is empty, is refused with 400 before anything is transferred. A POST is never re-sent to a redirect; a hand-off that
-fails after the export leaves `captioned: false` and logs the host only. `carry_sidecars` and `run_stats` are
+while the variable is empty, is refused with 400 before anything is transferred. The POST carries lens's service
+token, `LENS_API_TOKEN` or else `ARGUS_LENS_API_TOKEN` (argus-cortex `peers.peer_auth_headers`), which a lens off
+loopback requires; it is kept back over plain `http://` to a host that is neither loopback nor listed in
+`ARGUS_PLAIN_HTTP_KEY_HOSTS` (so `http://lens:8100` needs `ARGUS_PLAIN_HTTP_KEY_HOSTS=lens`). A POST is never re-sent to a redirect; a hand-off that
+fails after the export leaves `captioned: false` and logs the host only. A `401` from lens is logged as a token that was missing (none set, or kept back over plain http) or didn't match lens's; a `503` as a lens with no `LENS_API_TOKEN` of its own (or a busy one). The token itself is never logged. `carry_sidecars` and `run_stats` are
 covered in [Sidecars and run stats](sidecars.md), and every filter field in its
 feature's page ([Face attributes](face-attributes.md), [Scene tags](scene-tags.md),
 [Garments](garments.md), [Nudity detection](nudity.md),

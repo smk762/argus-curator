@@ -1,0 +1,226 @@
+"""ADR 0014: every route that isn't a read needs ``ARGUS_CURATOR_API_TOKEN`` unless the server binds loopback.
+
+The routes are read from the app, not listed here, so a write route added later is covered without being named.
+Callers' side: the lens hand-off and the puppet client send their peer's token (cortex ``peers.peer_auth_headers``).
+"""
+
+from __future__ import annotations
+
+import functools
+import re
+from pathlib import Path
+
+import argus_cortex.net as cortex_net
+import httpx
+import pytest
+from argus_cortex.server import DEFAULT_BIND, READ_METHODS
+from structlog.testing import capture_logs
+
+from argus_curator import bodypose, export
+
+pytest.importorskip("fastapi")
+from fastapi.routing import APIRoute  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from argus_curator.server import create_app  # noqa: E402
+from argus_curator.server.app import API_TOKEN_ENV  # noqa: E402
+
+TOKEN = "made-up-curator-token"  # noqa: S105 - a test value, not a credential
+
+
+def _app(tmp_path: Path, **kwargs: object):
+    return create_app(cache_dir=str(tmp_path / "cache"), source_root=str(tmp_path), **kwargs)
+
+
+def _write_routes(app) -> list[tuple[str, str]]:
+    """Every (method, path) the app serves that isn't a read, path parameters filled with a made-up id."""
+    out = []
+    for route in app.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        path = re.sub(r"\{[^}]+\}", "no-such-id", route.path)
+        out += [(method, path) for method in sorted(route.methods - READ_METHODS)]
+    return out
+
+
+def test_the_app_has_the_write_routes_the_adr_names(tmp_path: Path) -> None:
+    routes = _write_routes(_app(tmp_path))
+    for expected in [
+        ("POST", "/scan/folder"),
+        ("POST", "/scan/no-such-id/delete"),
+        ("DELETE", "/scan/no-such-id"),
+        ("POST", "/upload"),
+        ("POST", "/export"),
+        ("POST", "/export/stream"),
+        ("POST", "/scans/purge"),
+    ]:
+        assert expected in routes
+
+
+def test_every_write_route_is_closed_without_a_token_off_loopback(tmp_path: Path) -> None:
+    app = _app(tmp_path)  # open_without_token defaults to False: an embedder is closed
+    with TestClient(app) as client:
+        for method, path in _write_routes(app):
+            resp = client.request(method, path)
+            assert resp.status_code == 503, (method, path, resp.status_code)
+            assert API_TOKEN_ENV in resp.text
+        assert client.get("/health").json()["api_token_required"] is True
+
+
+@pytest.mark.parametrize("open_without_token", [False, True])
+def test_every_write_route_needs_the_token_once_it_is_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, open_without_token: bool
+) -> None:
+    """Set, the token is required on loopback too: that is how a server behind a same-host proxy closes."""
+    monkeypatch.setenv(API_TOKEN_ENV, TOKEN)
+    app = _app(tmp_path, open_without_token=open_without_token)
+    with TestClient(app) as client:
+        assert client.get("/health").json()["api_token_required"] is True
+        for method, path in _write_routes(app):
+            missing = client.request(method, path)
+            wrong = client.request(method, path, headers={"Authorization": "Bearer not-the-token"})
+            assert missing.status_code == wrong.status_code == 401, (method, path)
+            assert TOKEN not in missing.text + wrong.text
+            right = client.request(method, path, headers={"Authorization": f"Bearer {TOKEN}"})
+            assert right.status_code not in (401, 503), (method, path, right.status_code)
+
+
+def test_reads_need_no_token(tmp_path: Path) -> None:
+    with TestClient(_app(tmp_path)) as client:
+        for path in ("/health", "/scans", "/detectors", "/guard/policies"):
+            assert client.get(path).status_code == 200, path
+        assert client.get("/scan/no-such-id").status_code == 404
+
+
+def test_a_token_passes_a_real_write(tmp_path: Path, dataset: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(API_TOKEN_ENV, TOKEN)
+    app = create_app(cache_dir=str(tmp_path / "cache"), source_root=str(dataset))
+    with TestClient(app) as client:
+        body = {"folder": str(dataset)}
+        assert client.post("/scan/folder", json=body).status_code == 401
+        resp = client.post("/scan/folder", json=body, headers={"Authorization": f"Bearer {TOKEN}"})
+        assert resp.status_code == 200, resp.text
+
+
+def test_a_loopback_app_with_no_token_is_open(tmp_path: Path) -> None:
+    with TestClient(_app(tmp_path, open_without_token=True)) as client:
+        assert client.get("/health").json()["api_token_required"] is False
+        assert client.post("/scan/no-such-id/cancel").status_code == 404
+
+
+# --- serve ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("host", "status", "warned"),
+    [("127.0.0.1", 404, False), ("localhost", 404, False), ("::1", 404, False), ("0.0.0.0", 503, True)],
+)
+def test_serve_opens_the_write_routes_without_a_token_only_on_loopback(
+    monkeypatch: pytest.MonkeyPatch, host: str, status: int, warned: bool
+) -> None:
+    pytest.importorskip("typer")
+    import uvicorn
+    from typer.testing import CliRunner
+
+    from argus_curator.cli import app as cli
+
+    served: list[object] = []
+    monkeypatch.setattr(uvicorn, "run", lambda app_, host, port: served.append(app_))
+    result = CliRunner().invoke(cli, ["serve", "--host", host])
+    assert result.exit_code == 0, result.output
+    assert (API_TOKEN_ENV in result.output) is warned
+    with TestClient(served[0]) as client:
+        assert client.post("/scan/no-such-id/cancel").status_code == status
+
+
+def test_serve_binds_cortexs_default_bind() -> None:
+    pytest.importorskip("typer")
+    import inspect
+
+    from argus_curator.cli import serve
+
+    assert inspect.signature(serve).parameters["host"].default.default == DEFAULT_BIND
+
+
+# --- the tokens curator sends -------------------------------------------------------
+
+
+def _lens(monkeypatch: pytest.MonkeyPatch, status: int = 200) -> list[httpx.Request]:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(status, json={"ok": status == 200})
+
+    monkeypatch.setattr(
+        cortex_net,
+        "fetch",
+        functools.partial(
+            cortex_net.fetch, resolve=lambda host, port: ["10.0.0.5"], transport=httpx.MockTransport(handler)
+        ),
+    )
+    monkeypatch.setenv("CURATOR_CAPTION_ALLOWED_HOSTS", "lens:8100")
+    return seen
+
+
+def _manifest(tmp_path: Path) -> Path:
+    path = tmp_path / export.MANIFEST_NAME
+    path.write_text('{"rel_path": "a.png"}\n')
+    return path
+
+
+@pytest.mark.parametrize("env", ["ARGUS_LENS_API_TOKEN", "LENS_API_TOKEN"])
+def test_the_caption_hand_off_sends_lens_its_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: str) -> None:
+    seen = _lens(monkeypatch)
+    monkeypatch.setenv(env, "made-up-lens-token")
+    monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "lens")
+    assert export._post_manifest_to_lens(_manifest(tmp_path), "http://lens:8100/caption/manifest") is True
+    (req,) = seen
+    assert req.headers["authorization"] == "Bearer made-up-lens-token"
+
+
+def test_the_caption_hand_off_keeps_the_token_off_plain_http_to_an_unlisted_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = _lens(monkeypatch)
+    monkeypatch.setenv("ARGUS_LENS_API_TOKEN", "made-up-lens-token")
+    assert export._post_manifest_to_lens(_manifest(tmp_path), "http://lens:8100/caption/manifest") is True
+    (req,) = seen
+    assert "authorization" not in req.headers
+
+
+def test_the_caption_hand_off_sends_no_header_without_a_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _lens(monkeypatch)
+    assert export._post_manifest_to_lens(_manifest(tmp_path), "https://lens:8100/caption/manifest") is True
+    assert "authorization" not in seen[0].headers
+
+
+@pytest.mark.parametrize(
+    ("status", "token", "cause"),
+    [
+        (401, "made-up-lens-token", "refused the token sent"),
+        (401, None, "no token was sent"),
+        (503, None, "no LENS_API_TOKEN of its own"),
+        (500, None, "lens answered 500"),
+    ],
+)
+def test_a_refused_hand_off_names_the_token_cause_and_never_the_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int, token: str | None, cause: str
+) -> None:
+    _lens(monkeypatch, status)
+    if token is not None:
+        monkeypatch.setenv("ARGUS_LENS_API_TOKEN", token)
+    with capture_logs() as logs:
+        assert export._post_manifest_to_lens(_manifest(tmp_path), "https://lens:8100/caption/manifest") is False
+    (event,) = [e for e in logs if e["event"] == "caption_handoff_failed"]
+    assert cause in event["error"] and event["host"] == "lens"
+    assert "made-up-lens-token" not in repr(logs) and "/caption/manifest" not in repr(logs)
+
+
+def test_the_puppet_client_sends_puppets_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[dict[str, str]] = []
+    monkeypatch.setattr(bodypose, "_request_json", lambda method, url, body, headers, *a: sent.append(headers) or {})
+    monkeypatch.setenv("ARGUS_PUPPET_API_TOKEN", "made-up-puppet-token")
+    bodypose.PuppetClient("http://127.0.0.1:8220", 5).stats(b"{}")
+    assert sent[0]["Authorization"] == "Bearer made-up-puppet-token"
+    assert sent[0]["X-Argus-Priority"] == bodypose.PRIORITY

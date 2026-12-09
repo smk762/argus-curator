@@ -247,7 +247,9 @@ def test_a_speech_scan_refuses_zero_shot_scores() -> None:
 
 
 def test_scan_route_refuses_zero_shot_without_embeddings(dataset: Path, tmp_path: Path) -> None:
-    client = TestClient(create_app(cache_dir=str(tmp_path / "cache"), source_root=str(dataset)))
+    client = TestClient(
+        create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(dataset))
+    )
     resp = client.post("/scan/folder", json={"folder": "", "config": {"profile_fit": True}})
     assert resp.status_code == 422 and "embeddings" in resp.text
 

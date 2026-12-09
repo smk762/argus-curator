@@ -1540,25 +1540,14 @@ def _scan_speech(
     return summary
 
 
-def _is_loopback(host: str) -> bool:
-    """Whether binding *host* keeps the server on this machine."""
-    import ipaddress
-
-    if host.lower() == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host.strip("[]")).is_loopback
-    except ValueError:
-        return False
-
-
 @app.command()
 def serve(
     port: int = Option(8101, "--port", "-p", help="Port to listen on"),
     host: str = Option(
-        "127.0.0.1",
+        "127.0.0.1",  # argus_cortex.server.DEFAULT_BIND (a literal: --help must not import the server extra)
         "--host",
-        help="Host to bind to (loopback by default; 0.0.0.0 exposes the write endpoints to the network)",
+        help="Host to bind to (loopback by default). Off loopback (e.g. 0.0.0.0) every write needs "
+        "ARGUS_CURATOR_API_TOKEN as a bearer token",
     ),
     cors: bool = Option(False, "--cors", help="Enable CORS for the localhost dev frontend (:3000)"),
     cors_origin: list[str] = Option(
@@ -1593,6 +1582,11 @@ def serve(
     Scan folders and export destinations from request bodies are resolved
     relative to --source-root / --export-root; the endpoints refuse when their
     root is not configured.
+
+    Every route that is not a read (scan, select, faces, upload, delete, export,
+    cancel, purge) needs ARGUS_CURATOR_API_TOKEN as a bearer token once it is
+    set. Unset, those routes are open on a loopback bind and answer 503 on any
+    other (--host 0.0.0.0, as in the Docker image).
     """
     try:
         import uvicorn
@@ -1601,16 +1595,19 @@ def serve(
         raise typer.Exit(1) from _exc
 
     _apply_minor_exposed(minor_exposed)
-    if not _is_loopback(host):
-        # Requests with no Origin (curl, the CLI) pass the write guard: anyone who
-        # reaches this address can scan, export and delete within the roots.
+    from argus_cortex.server import api_token_required, is_loopback_host
+
+    from argus_curator.server.app import API_TOKEN_ENV, create_app
+
+    # Without the token, the write routes stay open only on a server nothing off this machine can reach by its bind
+    # address (cortex ADR-0012, docs/adr/0014).
+    loopback = is_loopback_host(host)
+    if not loopback and not api_token_required(API_TOKEN_ENV, open_without_token=True):
         typer.echo(
-            f"Warning: binding {host}: the scan, export and delete endpoints are reachable from the network, "
-            "unauthenticated",
+            f"Warning: binding {host} with {API_TOKEN_ENV} unset: every write route (scan, select, upload, delete, "
+            "export) answers 503 until it is set. Callers send it as Authorization: Bearer.",
             err=True,
         )
-    from argus_curator.server import create_app
-
     application = create_app(
         cors=cors,
         cors_origins=cors_origin or None,
@@ -1620,6 +1617,7 @@ def serve(
         export_root=export_root,
         allow_move=allow_move or None,  # None -> fall back to CURATOR_ALLOW_MOVE
         allow_delete=allow_delete or None,  # None -> CURATOR_ALLOW_DELETE / CURATOR_DEVMODE
+        open_without_token=loopback,
     )
     uvicorn.run(application, host=host, port=port)
 

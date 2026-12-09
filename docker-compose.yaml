@@ -3,11 +3,15 @@ services:
     build:
       context: .
       args:
-        # The CUDA image (the services below reserve the GPU for it). CURATOR_GPU=0
-        # in .env builds the CPU image instead, for a host with no NVIDIA runtime.
+        # The CUDA image (the services below reserve the GPU for it). A host with
+        # no NVIDIA runtime adds docker-compose.cpu.yaml (COMPOSE_FILE in .env),
+        # which builds the CPU image and drops the GPU reservation.
         GPU: ${CURATOR_GPU:-1}
     ports:
-      - "${CURATOR_PORT:-8101}:8101"
+      # Loopback only unless .env says otherwise: the API writes to and deletes
+      # from the mounted dataset. CURATOR_BIND=0.0.0.0 publishes it on the LAN
+      # for a UI or peer on another host (the write-guard still gates writes).
+      - "${CURATOR_BIND:-127.0.0.1}:${CURATOR_PORT:-8101}:8101"
     # How the suite finds this service (argus-cortex's discovery labels): argus-iris's
     # node agents read them and list curator in the suite directory as peer "curator".
     labels:
@@ -18,19 +22,25 @@ services:
     environment:
       # The peer label above, reported back in GET /health.
       - ARGUS_PEER=curator
+      # Bearer token every write route needs (docs/adr/0014). The container binds
+      # 0.0.0.0, so with it unset those routes answer 503: set it in .env (or the
+      # suite file). Callers (studio, cull, mint, mask) send the same value.
+      - ARGUS_CURATOR_API_TOKEN=${ARGUS_CURATOR_API_TOKEN:-}
+      # The image runs as uid 1000 with HOME=/home/curator; the caches below are mounted there.
+      - HOME=/home/curator
       - CURATOR_SOURCE_PATH=/data/images
       - CURATOR_EXPORT_PATH=/data/out
-      - CURATOR_CACHE_DIR=/root/.cache/argus_curator/scans
-      - HF_HOME=/root/.cache/huggingface
+      - CURATOR_CACHE_DIR=/home/curator/.cache/argus_curator/scans
+      - HF_HOME=/home/curator/.cache/huggingface
       # Browser origins allowed to call the API (defaults to localhost:3000).
       # - CURATOR_CORS_ORIGINS=https://studio.example.com
       # Face-attribute ONNX models (see `argus-curator fairface-convert` / `mivolo-convert`).
-      - ARGUS_CURATOR_FAIRFACE_MODEL=/root/.cache/argus_curator/models/fairface_res34_race7.onnx
-      - ARGUS_CURATOR_MIVOLO_MODEL=/root/.cache/argus_curator/models/mivolo_v2_d1_384.onnx
+      - ARGUS_CURATOR_FAIRFACE_MODEL=/home/curator/.cache/argus_curator/models/fairface_res34_race7.onnx
+      - ARGUS_CURATOR_MIVOLO_MODEL=/home/curator/.cache/argus_curator/models/mivolo_v2_d1_384.onnx
       # Places365 scene tags (see `argus-curator places365-convert`).
-      - ARGUS_CURATOR_PLACES365_MODEL=/root/.cache/argus_curator/models/places365_resnet18.onnx
+      - ARGUS_CURATOR_PLACES365_MODEL=/home/curator/.cache/argus_curator/models/places365_resnet18.onnx
       # Fashionpedia garment detector (see `argus-curator garments-convert`).
-      - ARGUS_CURATOR_GARMENTS_MODEL=/root/.cache/argus_curator/models/yolos_fashionpedia.onnx
+      - ARGUS_CURATOR_GARMENTS_MODEL=/home/curator/.cache/argus_curator/models/yolos_fashionpedia.onnx
       # The detector servers. Each URL is curator's own variable here, else the
       # suite-wide ARGUS_<PEER>_URL (ARGUS_NUDENET_URL, ARGUS_ERAX_URL,
       # ARGUS_WATERMARK_URL, ARGUS_SINGGUARD_URL, ARGUS_PUPPET_URL) from the suite
@@ -75,7 +85,7 @@ services:
       # name the same lock file in it. ARGUS_GPU_COORDINATOR is an override for a
       # host with no broker (`lease`: the host lock alone); leave it unset when a
       # broker URL is set, since an explicit value wins over the URL. A CPU build
-      # (CURATOR_GPU=0) never takes a lease.
+      # (docker-compose.cpu.yaml, or CURATOR_GPU=0) never takes a lease.
       - ARGUS_GPU_COORDINATOR=${ARGUS_GPU_COORDINATOR-}
       - ARGUS_GPU_LEASE_PATH=/run/argus-gpu/argus-gpu.lock
       - ARGUS_GPU_LEASE_TIMEOUT_S=${ARGUS_GPU_LEASE_TIMEOUT_S:-300}
@@ -89,17 +99,28 @@ services:
       # The only hosts an export's caption_url may name, public or not (host or host:port,
       # comma-separated), e.g. lens:8100. Empty: the hand-off is off (400).
       - CURATOR_CAPTION_ALLOWED_HOSTS=${CURATOR_CAPTION_ALLOWED_HOSTS-}
+      # Lens's service token for that hand-off (else the suite-wide ARGUS_LENS_API_TOKEN),
+      # and the plain-http hosts a token may be sent to (e.g. lens).
+      - LENS_API_TOKEN=${LENS_API_TOKEN-}
+      - ARGUS_PLAIN_HTTP_KEY_HOSTS=${ARGUS_PLAIN_HTTP_KEY_HOSTS-}
     volumes:
       # Dataset mount the curator scans and serves /thumb from.
       - ${CURATOR_SOURCE_PATH:-./data}:/data/images
       # Output mount for exported datasets + manifests.
       - ${CURATOR_OUTPUT_PATH:-./out}:/data/out
       # Persist scan cache + InsightFace model downloads across rebuilds.
-      - ~/.cache/argus_curator:/root/.cache/argus_curator
-      - ~/.cache/huggingface:/root/.cache/huggingface
-      - ~/.insightface:/root/.insightface
-      # The host-wide GPU lease's lock directory, shared by every argus service.
-      - ${ARGUS_GPU_LOCK_DIR:-/tmp/argus-gpu}:/run/argus-gpu
+      - ~/.cache/argus_curator:/home/curator/.cache/argus_curator
+      - ~/.cache/huggingface:/home/curator/.cache/huggingface
+      - ~/.insightface:/home/curator/.insightface
+      # The host-wide GPU lease's lock directory, shared by every argus service
+      # (argus-cortex docs/gpu.md, ADR-0014). The image runs as uid 1000, which
+      # reaches it through the argus group (gid 8120, group_add below): create it
+      # root:argus 2770 at boot with the tmpfiles.d line
+      # `d /run/argus-gpu 2770 root argus -`, then `systemd-tmpfiles --create`.
+      # Otherwise Docker creates it root-owned 755 and the lease can't make its
+      # lock file. A world-writable directory (the old /tmp/argus-gpu, 1777)
+      # still works, but cortex warns: any local account could hold the lock.
+      - ${ARGUS_GPU_LOCK_DIR:-/run/argus-gpu}:/run/argus-gpu
       # The suite file: what every Argus service on this host shares (the broker
       # URL and token, the suite-wide detector URLs), read after the environment
       # above (argus_cortex.settings). It is /etc/argus/suite.env, owned by root,
@@ -108,7 +129,7 @@ services:
       # directory is mounted, not the file, so a replaced file is seen and a host
       # without /etc/argus still starts (Docker creates it empty).
       - /etc/argus:/etc/argus:ro
-    # The suite file's group, so the container can read it (mode 640).
+    # The argus group: the suite file's (mode 640) and the GPU lock directory's (2770).
     group_add:
       - "8120"
     deploy:

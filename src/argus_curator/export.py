@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 import structlog
 from argus_cortex.moderation import rule_letter
 from argus_cortex.provenance import Provenance
-from argus_cortex.xmp import XmpData, XmpError, XmpRegion, XmpRegions, sidecar_path, write_xmp
+from argus_cortex.xmp import XmpData, XmpError, XmpRegion, XmpRegions, read_xmp, sidecar_path, write_xmp
 
 from argus_curator import crops
 from argus_curator.consent import ConsentHold, ConsentRefused, FaceSourceGate, face_source_gate
@@ -519,6 +519,32 @@ def _write_export_sidecar(src: Path, dst: Path, data: XmpData, carried: bool = F
         raise
 
 
+# How far apart (as a fraction of the frame) two regions may be and still be the
+# same one: the sidecar holds six significant figures of what curator wrote.
+_REGION_TOLERANCE = 1e-4
+
+
+def _foreign_regions(image: str, ours: XmpRegions) -> bool:
+    """Whether the sidecar beside *image* holds a region that is not one of *ours* (someone else drew it).
+
+    An unreadable sidecar counts as foreign: the write that follows refuses it anyway.
+    """
+    try:
+        existing = read_xmp(image)
+    except XmpError:
+        return True
+    if existing is None or existing.regions is None:
+        return False
+
+    def ours_too(region: XmpRegion) -> bool:
+        return any(
+            all(abs(getattr(region, k) - getattr(o, k)) <= _REGION_TOLERANCE for k in ("x", "y", "w", "h"))
+            for o in ours.regions
+        )
+
+    return not all(ours_too(region) for region in existing.regions.regions)
+
+
 def write_source_sidecars(results: list[ImageResult], face_names: dict[str, str] | None = None) -> int:
     """Merge curator's metadata into the sidecar beside each scanned original. Returns how many were written.
 
@@ -527,13 +553,19 @@ def write_source_sidecars(results: list[ImageResult], face_names: dict[str, str]
     keepers. This writes into the scanned folder, so only the CLI offers it
     (``--xmp-sources``); the server's write paths stay under the export root.
     Merging keeps every property curator does not set. Regions are replaced as
-    a whole, so face regions drawn by hand in a photo app are lost on an image
-    with detected faces. A cropped image gets no regions: curator's are of the
-    cropped frame, and this sidecar describes the uncropped original.
+    a whole, so a sidecar already holding a region curator did not write (one
+    drawn by hand in a photo app) keeps its regions and gets none of curator's.
+    A cropped image gets no regions: curator's are of the cropped frame, and
+    this sidecar describes the uncropped original.
     """
     written = 0
     for r in results:
         data = xmp_data(r, face_names, regions=r.crop is None)
+        if data is not None and data.regions is not None and _foreign_regions(r.abs_path, data.regions):
+            logger.info("xmp_regions_kept", rel_path=r.rel_path)
+            data = data.model_copy(update={"regions": None})
+            if data.persons is None and data.content_rating is None:
+                data = None
         if data is None:
             continue
         try:
@@ -593,6 +625,10 @@ def caption_url_problem(caption_url: str) -> str | None:
     return f"{host}:{port} is not listed in {CAPTION_HOSTS_ENV}"
 
 
+# Lens's own name for its token before the suite-wide ARGUS_LENS_API_TOKEN (lens ADR-0020); read first.
+LENS_LEGACY_TOKEN_ENV = "LENS_API_TOKEN"
+
+
 def _post_manifest_to_lens(manifest_path: Path, caption_url: str) -> bool:
     """Optionally POST the manifest to argus-lens for a one-click curate->caption run.
 
@@ -613,6 +649,7 @@ def _post_manifest_to_lens(manifest_path: Path, caption_url: str) -> bool:
         return False
     try:
         from argus_cortex.net import fetch
+        from argus_cortex.peers import peer_auth_headers
     except Exception:
         logger.warning("caption_handoff_skipped", reason="argus-cortex>=0.8 (argus_cortex.net) not installed")
         return False
@@ -623,21 +660,40 @@ def _post_manifest_to_lens(manifest_path: Path, caption_url: str) -> bool:
             "http://encode.invalid/",
             files={"manifest": (MANIFEST_NAME, manifest_path.read_bytes(), "application/x-ndjson")},
         )
+        # Lens's service token (ARGUS_LENS_API_TOKEN, or lens's older LENS_API_TOKEN): lens refuses a POST
+        # without it off loopback. Kept back over plain http to a host not in ARGUS_PLAIN_HTTP_KEY_HOSTS.
+        auth = peer_auth_headers("lens", caption_url, LENS_LEGACY_TOKEN_ENV)
         reply = fetch(
             caption_url,
             method="POST",
             content=encoded.read(),
-            headers={"Content-Type": encoded.headers["Content-Type"]},
+            headers={"Content-Type": encoded.headers["Content-Type"], **auth},
             allow_hosts=caption_allowed_hosts(),
             timeout=30.0,
         )
     except Exception as exc:
-        logger.warning("caption_handoff_failed", host=host, error=str(exc))
+        # The exception's text can quote the URL (credentials, a query token): log its type only.
+        logger.warning("caption_handoff_failed", host=host, error=type(exc).__name__)
         return False
     if not reply.ok:
-        logger.warning("caption_handoff_failed", host=host, error=f"{host} answered {reply.status}")
+        logger.warning("caption_handoff_failed", host=host, error=_lens_refusal(host, reply.status, bool(auth)))
         return False
     return True
+
+
+def _lens_refusal(host: str, status: int, sent_token: bool) -> str:
+    """Why lens refused the hand-off, naming the token when its status says so (lens ADR-0020); never the token."""
+    names = f"{LENS_LEGACY_TOKEN_ENV} or ARGUS_LENS_API_TOKEN"
+    if status == 401 and sent_token:
+        return f"{host} answered 401: lens refused the token sent ({names} does not match lens's)"
+    if status == 401:
+        return (
+            f"{host} answered 401: no token was sent (set {names}; over plain http the host must also be in "
+            "ARGUS_PLAIN_HTTP_KEY_HOSTS)"
+        )
+    if status == 503:
+        return f"{host} answered 503: lens is busy, or has no LENS_API_TOKEN of its own and refuses every write"
+    return f"{host} answered {status}"
 
 
 def export_selection(

@@ -356,7 +356,12 @@ def test_select_route_ranks_by_recorded_distances_after_a_restart_and_refuses_wi
     cfg = EmbeddingConfig(reference_paths=["anchor.png"])
     ScanStore(str(tmp_path / "cache")).save(_summary(rows, folder=str(source), cfg=cfg))
     client = TestClient(
-        create_app(cache_dir=str(tmp_path / "cache"), source_root=str(source), export_root=str(exports))
+        create_app(
+            open_without_token=True,
+            cache_dir=str(tmp_path / "cache"),
+            source_root=str(source),
+            export_root=str(exports),
+        )
     )
     body = {
         "min_score": 0.0,

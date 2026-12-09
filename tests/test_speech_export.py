@@ -383,6 +383,99 @@ def test_unlabelled_accents_never_set_the_accent_balance() -> None:
     assert (kept.count("br"), kept.count("pt"), kept.count(None)) == (3, 3, 1)
 
 
+def test_a_duplicate_stands_in_for_an_original_the_request_leaves_out() -> None:
+    def row(name: str, speaker: str, score: float, dup_of: str | None = None, age: str | None = None) -> ClipResult:
+        return ClipResult(
+            rel_path=name, abs_path=f"/x/{name}", passed=True, score=score, transcript="hi", duration_s=1.0,
+            speaker=speaker, age=age, is_duplicate=dup_of is not None, duplicate_of=dup_of,
+        )  # fmt: skip
+
+    clips = [
+        row("a.wav", "s1", 0.9),
+        row("a2.wav", "s2", 0.8, "a.wav"),
+        row("a3.wav", "s2", 0.7, "a.wav"),
+        row("b.wav", "s2", 0.9),
+        row("b2.wav", "s2", 0.8, "b.wav"),
+        row("m.wav", "s2", 0.9, age="teens"),
+        row("m2.wav", "s2", 0.8, "m.wav"),
+    ]
+
+    def plan(**speech: object):  # noqa: ANN202
+        return speech_select.plan_speech_selection(clips, ExportRequest(dest=".", speech={**CORPUS, **speech}))
+
+    everyone = plan()
+    assert {c.rel_path for c in everyone.chosen} == {"a.wav", "b.wav"}
+    assert everyone.keep_reason["a2.wav"] == "similar-to:a.wav"
+
+    # s1 is filtered out, so the best copy of a.wav stands in for it, and only one copy does.
+    only_s2 = plan(speakers=["s2"])
+    assert {c.rel_path for c in only_s2.chosen} == {"a2.wav", "b.wav"}
+    assert only_s2.keep_reason["a3.wav"] == "similar-to:a.wav"
+    assert only_s2.keep_reason["b2.wav"] == "similar-to:b.wav"
+    # A copy of a clip no request may keep never stands in for it.
+    assert only_s2.keep_reason["m2.wav"] == "similar-to:m.wav"
+
+
+def _clip(
+    name: str, speaker: str, score: float, seconds: float = 1.0, dup_of: str | None = None, accent: str | None = None
+) -> ClipResult:
+    return ClipResult(
+        rel_path=name, abs_path=f"/x/{name}", passed=True, score=score, transcript="hi", duration_s=seconds,
+        speaker=speaker, accent=accent, is_duplicate=dup_of is not None, duplicate_of=dup_of,
+    )  # fmt: skip
+
+
+def test_no_copy_stands_in_for_an_original_the_consent_gate_left_out() -> None:
+    clips = [_clip("a.wav", "s1", 0.9), _clip("a2.wav", "s1", 0.8, dup_of="a.wav"), _clip("b.wav", "s1", 0.7)]
+    req = ExportRequest(dest=".", speech=CORPUS)
+    plan = speech_select.plan_speech_selection(clips, req, {"a.wav": "consent:other-speaker"})
+    assert [c.rel_path for c in plan.chosen] == ["b.wav"]
+    assert plan.keep_reason["a.wav"] == "consent:other-speaker"
+    assert plan.keep_reason["a2.wav"] == "similar-to:a.wav"
+
+
+def test_a_copy_stands_in_for_an_original_a_cap_left_out() -> None:
+    # s1's cap is 12 s: b (8 s) is best, so a (10 s) no longer fits, but its 3 s copy does.
+    clips = [
+        _clip("b.wav", "s1", 0.95, seconds=8),
+        _clip("a.wav", "s1", 0.9, seconds=10),
+        _clip("a2.wav", "s1", 0.8, seconds=3, dup_of="a.wav"),
+        _clip("a3.wav", "s1", 0.7, seconds=3, dup_of="a.wav"),
+    ]
+    req = ExportRequest(dest=".", speech={**CORPUS, "max_hours_per_speaker": 12 / 3600})
+    plan = speech_select.plan_speech_selection(clips, req)
+    assert [c.rel_path for c in plan.chosen] == ["b.wav", "a2.wav"]
+    assert plan.keep_reason["a.wav"] == "speaker-cap"
+    assert plan.keep_reason["a3.wav"] == "similar-to:a.wav"
+
+
+def test_the_speaker_floor_holds_on_what_the_caps_keep() -> None:
+    # One accent capped at 5 s, shared in turn: s1 would get 3 s and s2 2 s, under the 3 s floor.
+    clips = [_clip(f"{who}-{i}.wav", who, 0.9 - i / 10, accent="br") for who in ("s1", "s2") for i in range(4)]
+    req = ExportRequest(
+        dest=".", speech={**CORPUS, "min_hours_per_speaker": 3 / 3600, "max_hours_per_accent": 5 / 3600}
+    )
+    plan = speech_select.plan_speech_selection(clips, req)
+    assert {c.speaker for c in plan.chosen} == {"s1"}
+    assert len(plan.chosen) == 4  # s2's share goes back to s1
+    assert {plan.keep_reason[c.rel_path] for c in clips if c.speaker == "s2"} == {"speaker-under-min-hours"}
+    assert all(h >= 3 / 3600 for h in plan.stats.hours_by_speaker.values())
+
+
+def test_a_duplicate_stands_in_for_an_original_missing_from_the_scan() -> None:
+    def row(name: str, score: float, dup_of: str | None = None) -> ClipResult:
+        return ClipResult(
+            rel_path=name, abs_path=f"/x/{name}", passed=True, score=score, transcript="hi", duration_s=1.0,
+            speaker="s1", is_duplicate=dup_of is not None, duplicate_of=dup_of,
+        )  # fmt: skip
+
+    # gone.wav names no clip here (its row was dropped): one copy keeps the content.
+    clips = [row("c2.wav", 0.8, "gone.wav"), row("c3.wav", 0.7, "gone.wav"), row("d.wav", 0.9)]
+    plan = speech_select.plan_speech_selection(clips, ExportRequest(dest=".", speech=CORPUS))
+    assert {c.rel_path for c in plan.chosen} == {"c2.wav", "d.wav"}
+    assert plan.keep_reason["c3.wav"] == "similar-to:gone.wav"
+
+
 def test_max_keep_takes_speakers_in_turn(tmp_path: Path) -> None:
     summary = _scan(_corpus(tmp_path))
     req = ExportRequest(dest=".", speech=CORPUS, max_keep=9)
@@ -555,6 +648,31 @@ def test_a_failed_transfer_keeps_the_transcript_an_earlier_export_left(
     assert txt.read_text(encoding="utf-8") == "edited after the first export\n"
     assert (out / "clips" / "s1_1.wav").is_file()  # the earlier clip still has its transcript
     assert sorted(p.name for p in (out / "clips").iterdir() if p.name.startswith(".")) == []
+
+
+def test_a_backup_cleanup_failure_after_the_transfer_keeps_the_clip_exported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clip is at dst once transfer_one returns: failing to remove the .bak never rolls it back."""
+    summary = _scan(_corpus(tmp_path / "src", SPEAKERS[:1]))
+    out = tmp_path / "out"
+    assert _export(summary, out).copied == CLIPS_PER_SPEAKER
+    txt = out / "clips" / "s1_1.txt"
+    txt.write_text("edited after the first export\n", encoding="utf-8")
+    real_unlink = Path.unlink
+
+    def stuck_bak(self: Path, missing_ok: bool = False) -> None:
+        if self.name.endswith(".bak"):
+            raise PermissionError("bak is read-only")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", stuck_bak)
+    again = _export(summary, out)
+    assert again.copied == CLIPS_PER_SPEAKER and again.skipped == 0
+    # The clip keeps the transcript this export wrote, not the earlier one, and has its manifest row.
+    assert txt.read_text(encoding="utf-8") != "edited after the first export\n"
+    rows = Path(again.manifest_path).read_text(encoding="utf-8").splitlines()
+    assert len(rows) == CLIPS_PER_SPEAKER
 
 
 # ---------------------------------------------------------------------------
@@ -968,7 +1086,12 @@ def test_select_route_reports_the_second_voice_distance(tmp_path: Path, fake_spe
     _record(source / "consent.json", [source / "clips" / "s2_0.wav"])
     (tmp_path / "exports").mkdir()
     client = TestClient(
-        create_app(cache_dir=str(tmp_path / "cache"), source_root=str(source), export_root=str(tmp_path / "exports"))
+        create_app(
+            open_without_token=True,
+            cache_dir=str(tmp_path / "cache"),
+            source_root=str(source),
+            export_root=str(tmp_path / "exports"),
+        )
     )
     scan = {"folder": "", "target_profile": {"modality": "speech"}, "speech": {"speakers": True}}
     scan_id = client.post("/scan/folder", json=scan).json()["scan_id"]
@@ -1118,7 +1241,12 @@ def served(tmp_path: Path, fake_speakers: list[tuple[int, ...]]) -> tuple[TestCl
     exports = tmp_path / "exports"
     exports.mkdir()
     client = TestClient(
-        create_app(cache_dir=str(tmp_path / "cache"), source_root=str(source), export_root=str(exports))
+        create_app(
+            open_without_token=True,
+            cache_dir=str(tmp_path / "cache"),
+            source_root=str(source),
+            export_root=str(exports),
+        )
     )
     resp = client.post(
         "/scan/folder", json={"folder": "", "target_profile": {"modality": "speech"}, "speech": {"speakers": True}}
@@ -1172,7 +1300,11 @@ def test_speech_move_needs_the_gate_and_drops_the_moved_clips(tmp_path: Path, fa
     exports.mkdir()
     body = {"dest": "set", "mode": "move", "speech": CORPUS}
     scan = {"folder": "", "target_profile": {"modality": "speech"}}
-    closed = TestClient(create_app(cache_dir=str(tmp_path / "c1"), source_root=str(source), export_root=str(exports)))
+    closed = TestClient(
+        create_app(
+            open_without_token=True, cache_dir=str(tmp_path / "c1"), source_root=str(source), export_root=str(exports)
+        )
+    )
     scan_id = closed.post("/scan/folder", json=scan).json()["scan_id"]
     before = sorted(p.name for p in (source / "clips").iterdir())
     assert len(before) == 2 * CLIPS_PER_SPEAKER
@@ -1180,7 +1312,13 @@ def test_speech_move_needs_the_gate_and_drops_the_moved_clips(tmp_path: Path, fa
     assert resp.status_code == 403
     assert sorted(p.name for p in (source / "clips").iterdir()) == before  # the refused move moved nothing
     assert not any(exports.iterdir())
-    app = create_app(cache_dir=str(tmp_path / "c2"), source_root=str(source), export_root=str(exports), allow_move=True)
+    app = create_app(
+        open_without_token=True,
+        cache_dir=str(tmp_path / "c2"),
+        source_root=str(source),
+        export_root=str(exports),
+        allow_move=True,
+    )
     client = TestClient(app)
     scan_id = client.post("/scan/folder", json=scan).json()["scan_id"]
     resp = client.post("/export", json={**body, "scan_id": scan_id, "speech": {**CORPUS, "speakers": ["s1"]}})
@@ -1200,7 +1338,12 @@ def test_select_and_export_routes_bind_a_consented_voice_and_refuse_after_a_rest
 
     def app() -> TestClient:
         return TestClient(
-            create_app(cache_dir=str(tmp_path / "cache"), source_root=str(source), export_root=str(exports))
+            create_app(
+                open_without_token=True,
+                cache_dir=str(tmp_path / "cache"),
+                source_root=str(source),
+                export_root=str(exports),
+            )
         )
 
     client = app()
@@ -1301,7 +1444,9 @@ def test_the_speech_report_neutralises_formula_cells(tmp_path: Path) -> None:
     from argus_curator.models import ClipResult
     from argus_curator.speech_export import write_report
 
-    clip = ClipResult(rel_path=" =HYPERLINK(1).wav", abs_path="/tmp/x.wav", duplicate_of="+cmd.wav", accent="@x")
+    clip = ClipResult(
+        rel_path=" =HYPERLINK(1).wav", abs_path=str(tmp_path / "x.wav"), duplicate_of="+cmd.wav", accent="@x"
+    )
     report = tmp_path / "curation_report.csv"
     write_report([clip], {}, {}, {}, report)
     row = next(csv.DictReader(report.open(encoding="utf-8")))

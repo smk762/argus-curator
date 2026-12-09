@@ -23,5 +23,6 @@ landed, and the failure is logged rather than undoing it.
 **every scanned original** curator has something for — including rejected
 images — independent of `--xmp` / `--copy-to`. That writes into the scanned
 folder; the server's write paths stay under the export root. Regions are
-replaced as a whole, so regions drawn by hand on an image with detected faces
-are lost.
+replaced as a whole, so a sidecar holding a region curator did not write (one
+drawn by hand in a photo app) keeps its regions: curator writes its names and
+content rating beside them and leaves the regions alone.

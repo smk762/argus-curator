@@ -7,6 +7,91 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-09
+
+### Security
+
+- **Breaking, for operators: every write route needs `ARGUS_CURATOR_API_TOKEN` on a server that isn't bound to
+  loopback** ([ADR 0014](docs/adr/0014-require-a-service-token-for-write-routes-off-loopback.md), argus-cortex
+  ADR-0012). Every route whose method isn't `GET`, `HEAD` or `OPTIONS` (scan and its stream, select, `/faces`,
+  cancel, purge, `DELETE /scan/{id}`, delete, upload, export and its stream) takes `Authorization: Bearer <token>`:
+  a missing or wrong token is a `401`, and with the variable unset those routes answer `503`. **The Docker image
+  binds `0.0.0.0` inside the container, so every Docker deployment must set it in `.env`** (compose passes it
+  through), even one published on `127.0.0.1`. A `serve` bound to loopback with no token set stays open; once set,
+  the token is required there too. Reads are unchanged, and `/health` gains `api_token_required`. Callers must send
+  the token: argus-studio (`/curate`), argus-cull, argus-mint and argus-mask.
+- `create_app` gains `open_without_token` (default `False`): an embedder that serves the app itself is closed
+  without the token unless it passes `True`.
+- The lens caption hand-off sends lens's service token (`LENS_API_TOKEN`, else `ARGUS_LENS_API_TOKEN`), and the
+  argus-puppet client sends `ARGUS_PUPPET_API_TOKEN`, when set, through argus-cortex's `peers.peer_auth_headers`:
+  never over plain `http://` to a host that isn't loopback or listed in `ARGUS_PLAIN_HTTP_KEY_HOSTS`.
+- Requires argus-cortex 0.20.
+
+### Changed
+
+- **argus-puppet's answers are validated against argus-cortex's `pose_wire` models** (`PoseResult`, `PoseSetStats`; [ADR 0015](docs/adr/0015-read-puppets-wire-through-cortex-pose-wire.md)), replacing curator's local parser. A `/stats` answer with any malformed item is now refused whole (the scan is not clustered, and `pose.skipped` says why) instead of being read in part. A wire error names the field, never its value. Unknown label values still read `unknown`.
+- A caption hand-off lens refuses with `401` or `503` logs why: a token that was missing or didn't match `LENS_API_TOKEN` / `ARGUS_LENS_API_TOKEN`, or a lens with no token of its own (#285). The token is never logged.
+- CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
+- **For operators.** The image runs as uid/gid 1000 (`curator`, `HOME=/home/curator`), not root, as argus-lens
+  does. Compose mounts the caches at `/home/curator/.cache/argus_curator`, `/home/curator/.cache/huggingface` and
+  `/home/curator/.insightface`. Before the first `up` of the new image, give uid 1000 what the root container wrote:
+  `sudo chown -R 1000:1000 ~/.cache/argus_curator ~/.cache/huggingface ~/.insightface` and the export folder
+  (`CURATOR_OUTPUT_PATH`), and keep the dataset (`CURATOR_SOURCE_PATH`) writable by it for uploads and move
+  exports. The GPU lock directory must be reachable too (`root:argus 2770`, below).
+- **For operators.** Compose publishes the API on `127.0.0.1` unless `.env` sets `CURATOR_BIND` (`0.0.0.0` for
+  a UI or peer on another host). Before, it listened on every interface, and the API deletes from the mounted
+  dataset.
+
+- **The GPU lock directory moves to `/run/argus-gpu`, `root:argus` mode `2770`** (argus-cortex
+  [#294](https://github.com/smk762/argus-cortex/issues/294), [#316](https://github.com/smk762/argus-cortex/pull/316),
+  ADR-0014). The compose default for `ARGUS_GPU_LOCK_DIR` and `.env.example` change from `/tmp/argus-gpu`, and
+  `docs/gpu.md` says how to make it. A world-writable directory let any local account hold the lock and stall
+  every GPU job on the host; cortex still accepts one, with a warning.
+  **Upgrading:** create the directory with the tmpfiles.d line `d /run/argus-gpu 2770 root argus -` in
+  `/etc/tmpfiles.d/argus-gpu.conf`, then `sudo systemd-tmpfiles --create /etc/tmpfiles.d/argus-gpu.conf`
+  (`sudo groupadd --gid 8120 argus` first if the host lacks the group). If `.env` sets
+  `ARGUS_GPU_LOCK_DIR=/tmp/argus-gpu`, change it to `/run/argus-gpu`. Every GPU service on the host (curator,
+  lens, forge, retina) must switch together, or they lock different files and stop excluding each other.
+
+### Fixed
+
+- `places365-convert`'s weight download writes to a temp file of its own, so two fetches at once no longer share
+  one `.part` file, and a transfer that breaks (a timeout, a reset) leaves nothing behind on disk.
+- The release workflow publishes one image at a time (a `concurrency` group per image), and only the newest final
+  release moves `latest`. Before, a cortex dispatch that had resolved an older tag could finish after a newer tag's
+  run and point `latest` (and its `X.Y` tags) back at the older image. A dispatch for a tag that is no longer the
+  newest now pushes nothing.
+- `docker-compose.cpu.yaml` (`COMPOSE_FILE=docker-compose.yaml:docker-compose.cpu.yaml` in `.env`) builds the CPU
+  image without the GPU reservation. Before, `CURATOR_GPU=0` changed the image, but the reservation still stopped
+  `docker compose up` on a host with no NVIDIA runtime.
+- `--xmp-sources` keeps a sidecar's face regions when one of them is not curator's (drawn in a photo app), and
+  writes the names and content rating beside them. Before, curator's regions replaced them.
+- A speech selection drops a near-duplicate clip only while its original is kept. When a request filter,
+  `min_score` or a cap (per speaker, per accent, `max_keep`) leaves the original out, the best eligible copy that
+  fits stands in for it. A copy of an under-18 speaker's clip, or of a clip the consent gate left out, never does:
+  it is the same recording. Before, both were lost.
+- `min_hours_per_speaker` holds on what a speech selection keeps: a speaker the per-speaker, per-accent or
+  `max_keep` caps leave under the floor is dropped whole (`speaker-under-min-hours`), and the others take the room.
+  Before, the floor was checked before the caps, so a kept speaker could end up under it.
+- The same stand-in applies when the original is not in the scan at all (its row was dropped). Before, every copy
+  was dropped and the content was lost.
+- A `mode="move"` export of a link that points through a link already at the destination (`src -> dst -> X`)
+  leaves `dst` linking `X`. Before, `dst` became a link to itself. A link that points at `dst` with nothing behind
+  it is refused.
+- A failed caption hand-off logs the exception's type, not its text, which could quote the full `caption_url`
+  (credentials or a query token).
+- `.env.example` no longer sets `CURATOR_CACHE_DIR` to one developer's home directory.
+
+- A `mode="move"` export of a source that is a relative symlink now links the destination to the resolved
+  target. Before, the link was moved with its text unchanged, so it dangled from the export folder and the source
+  link was gone.
+- A `mode="move"` export whose source is a link to the file already at the destination (a symlink export moved back
+  into its source folder) is refused as the same file, as copy is. Before, the link was renamed over its own target,
+  which destroyed the image.
+- A speech export that fails only to delete the set-aside copy of an earlier transcript, after the clip has
+  transferred, keeps the clip exported with its new transcript and manifest row. Before, it put the old transcript
+  back and dropped the clip from the manifest and the `moved` list, though the clip was already at the destination.
+
 ## [0.25.0] - 2026-12-02
 
 **For operators.** Needs argus-cortex `>=0.18,<0.19`. Compose now mounts the suite file's directory, and
@@ -1803,7 +1888,8 @@ Initial release — the curation stage of the Argus suite
   pagination and export-by-id.
 - Docker image (GHCR) and `docker compose` deployment.
 
-[Unreleased]: https://github.com/smk762/argus-curator/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-curator/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/smk762/argus-curator/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/smk762/argus-curator/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/smk762/argus-curator/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/smk762/argus-curator/compare/v0.22.0...v0.23.0

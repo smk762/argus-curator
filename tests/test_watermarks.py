@@ -171,7 +171,7 @@ def test_detection_without_a_detector_is_refused(folder: Path) -> None:
 
 
 def test_server_refuses_detection_without_a_detector(folder: Path, tmp_path: Path) -> None:
-    client = TestClient(create_app(cache_dir=str(tmp_path / "cache"), source_root=str(folder)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(folder)))
     assert client.get("/health").json()["watermark_detect"] is True
     assert client.get("/detectors").json()["watermark"] is False
     resp = client.post(
@@ -266,12 +266,19 @@ def test_health_follows_the_configured_path_and_credentials(health_server: tuple
     assert state["auth"][0].startswith("Basic ")
 
 
+def test_health_check_opens_only_http_urls(tmp_path: Path) -> None:
+    (tmp_path / "health").write_text("{}")
+    client = watermarks.WatermarkClient("http://watermark:8080")
+    client.url = (tmp_path / "infer").as_uri()  # a file: URL whose /health exists
+    assert client.unreachable() == "is not an http(s) URL"
+
+
 @pytest.mark.parametrize("path", ["/scan/folder", "/scan/folder/stream"])
 def test_server_refuses_a_scan_while_the_detector_is_down(
     folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
     monkeypatch.setenv(watermarks.URL_ENV, _closed_port())
-    client = TestClient(create_app(cache_dir=str(tmp_path / "cache"), source_root=str(folder)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(folder)))
     r = client.post(path, json={"folder": "", "faces": {"enabled": False}, "crops": {"enabled": True, "detect": True}})
     assert r.status_code == 503
     assert "is not answering" in r.json()["detail"]
@@ -285,7 +292,7 @@ def test_a_bad_folder_or_a_running_scan_is_refused_without_calling_the_detector(
 
     monkeypatch.setenv(watermarks.URL_ENV, "http://watermark:8080")
     monkeypatch.setattr(watermarks.WatermarkClient, "unreachable", no_call)
-    app = create_app(cache_dir=str(tmp_path / "cache"), source_root=str(folder))
+    app = create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(folder))
     client = TestClient(app)
     body = {"faces": {"enabled": False}, "crops": {"enabled": True, "detect": True}}
 
@@ -298,7 +305,7 @@ def test_a_scan_not_asking_for_detection_ignores_a_down_detector(
     folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv(watermarks.URL_ENV, _closed_port())
-    client = TestClient(create_app(cache_dir=str(tmp_path / "cache"), source_root=str(folder)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(folder)))
     r = client.post("/scan/folder", json={"folder": "", "faces": {"enabled": False}, "nsfw": {"enabled": False}})
     assert r.status_code == 200
 

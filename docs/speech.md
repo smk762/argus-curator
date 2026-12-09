@@ -407,14 +407,19 @@ before anything is transferred, and the scan stays saved. As with images, the
 CLI has no move gate: it is your own shell.
 
 **Selection.** A clip is kept when it passed, has a transcript, scores at
-least `min_score` and isn't a near-duplicate (unless `keep_similar`). Then:
+least `min_score` and isn't a near-duplicate of a clip that is kept (unless
+`keep_similar`). When a filter below, `min_score` or a cap leaves the original
+out, its best eligible copy stands in for it (the rest stay
+`similar-to:<rel_path>`), so the recording keeps one copy while one fits. A copy
+of a clip no request may keep (an under-18 speaker's) or the consent gate left
+out never does: it is the same recording. Then:
 
 | `speech` field | Effect | Keep reason |
 |---|---|---|
 | `speakers`, `accents`, `languages` | keep only these (`speaker_id`, the corpus labels) | `speaker-excluded`, `accent-excluded`, `language-excluded` |
 | `exclude_speaker_mismatch` | drop clips whose corpus label the clustering disputes (needs `speakers` on the scan) | `speaker-mismatch` |
 | `exclude_language_mismatch` | drop clips whose corpus language label the language-ID model disputes (needs `language_id` on the scan) | `language-mismatch` |
-| `min_hours_per_speaker` | drop a speaker with fewer hours | `speaker-under-min-hours` |
+| `min_hours_per_speaker` | drop a speaker left with fewer hours once every cap below has run | `speaker-under-min-hours` |
 | `max_hours_per_speaker` | cap each speaker, best clips first | `speaker-cap` |
 | `max_hours_per_accent`, `balance_accents` | cap each accent (at the smallest labelled accent's hours with `balance_accents`: clips with no accent label are capped too but never set it), taking clips from its speakers in turn | `accent-cap` |
 

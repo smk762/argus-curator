@@ -8,11 +8,16 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Only a PR's superseded run is cancelled: every commit pushed to dev or main runs to completion.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The called argus-ci workflows read the repository only (each declares contents: read itself).
+permissions:
+  contents: read
 
 jobs:
   ci:
-    uses: smk762/argus-ci/.github/workflows/python-ci.yml@v1
+    uses: smk762/argus-ci/.github/workflows/python-ci.yml@9e68932e22d7dcaba7c0536e2385d20e6abcfdc0 # v1.0.0
     with:
       test-extras: "dev,server,cli"
       post-test: "uv run --no-sync argus-curator schema --check"
@@ -20,4 +25,4 @@ jobs:
   suite-rules:
     # argus-ci suite rules: lint rules that each eliminate a finding class. New violations fail;
     # existing ones are in .suite-rules-baseline.json, which may only shrink.
-    uses: smk762/argus-ci/.github/workflows/suite-rules.yml@v1
+    uses: smk762/argus-ci/.github/workflows/suite-rules.yml@9e68932e22d7dcaba7c0536e2385d20e6abcfdc0 # v1.0.0
