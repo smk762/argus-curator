@@ -40,5 +40,6 @@ The records below were backfilled from `CLAUDE.md` and merged PRs (#257), and ac
 | [0012](0012-find-servers-through-cortex-peer-urls.md) | Find detector servers through cortex's `peer_url`: curator's variable first, `off` to opt out | accepted | 2026-11-23 |
 | [0013](0013-publish-the-api-on-loopback-and-take-the-gpu-by-override.md) | Publish the API on loopback unless `.env` opens it, and drop the GPU by a compose override | proposed | 2026-12-05 |
 | [0014](0014-require-a-service-token-for-write-routes-off-loopback.md) | Require `ARGUS_CURATOR_API_TOKEN` for every write route unless the server binds loopback | proposed | 2026-12-09 |
+| [0015](0015-read-puppets-wire-through-cortex-pose-wire.md) | Read argus-puppet's wire through argus-cortex's `pose_wire`, not a local parser | proposed | 2026-12-09 |
 
 `0000-template.md` is cortex's template, not a decision; its link to ADR-0001 points at cortex's record.

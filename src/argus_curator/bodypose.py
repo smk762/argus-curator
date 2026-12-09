@@ -16,9 +16,11 @@ fails a scan: a failed image keeps ``None``, and after
 ``MAX_FAILURES_WITHOUT_SUCCESS`` failures with no success the server is taken
 to be down (:func:`remote.check_all`).
 
-The wire is read by a tolerant local parser of puppet's ``PoseResult`` and
-``PoseSetStats`` (``puppet_version`` major 1), sent over cortex's
-``moderation._http`` helpers. The stage runs after faces, and the face hint is
+Puppet's answers are validated against argus-cortex's ``pose_wire`` models
+(``PoseResult``, ``PoseSetStats``; ``puppet_version`` major 1), the one contract
+every puppet reader shares, and sent over cortex's ``moderation._http`` helpers.
+A label value this build does not know reads ``unknown`` rather than failing the
+image, and fields it does not know travel on to ``/stats`` untouched. The stage runs after faces, and the face hint is
 turned into the EXIF-upright frame puppet reads. Clusters are scan-level;
 counting shares within a selection is the UIs' job.
 
@@ -38,14 +40,16 @@ import urllib.error
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import Any, get_args
+from typing import Any, TypeVar, get_args
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import structlog
-from argus_cortex.moderation._http import CheckFailed, _request_json, is_number, service_url, sibling_url
+from argus_cortex.moderation._http import CheckFailed, _request_json, service_url, sibling_url
 from argus_cortex.peers import peer_auth_headers
-from argus_cortex.wire import check_version
+from argus_cortex.pose_wire import PoseLabels, PoseResult, PoseSetStats
+from argus_cortex.wire import VersionError
 from PIL import Image
+from pydantic import BaseModel, ValidationError
 
 from argus_curator.models import (
     BodyArms,
@@ -80,7 +84,6 @@ DEFAULT_MAX_JSON_BYTES = 128 * 1024 * 1024
 PERSON_JSON_FLOOR = 2048
 # /stats is the whole scan's distance matrix in one call: give it longer than an image.
 STATS_TIMEOUT_FACTOR = 5
-SUPPORTED_MAJORS = ("1",)
 PRIORITY = "batch"
 # A 503 (puppet busy, or its GPU lease refused) is retried this many times, waiting
 # Retry-After seconds (capped) between tries; then the image counts as failed.
@@ -115,24 +118,33 @@ class Posed:
     result: dict[str, Any] = field(repr=False)
 
 
-def _labels(raw: object) -> BodyPoseLabels | None:
-    """Puppet's ``labels`` object, a value this build does not know read as ``unknown``; None when absent."""
+_M = TypeVar("_M", bound=BaseModel)
+_KNOWN = {"stance": _STANCES, "arms": _ARMS, "facing": _FACINGS}
+
+
+def _known_labels(raw: object) -> object:
+    """A ``labels`` object with a value this build does not know read as ``unknown`` (a later 1.y may add one)."""
     if not isinstance(raw, dict):
-        return None
-    stance, arms, facing = raw.get("stance"), raw.get("arms"), raw.get("facing")
-    return BodyPoseLabels(
-        stance=stance if stance in _STANCES else "unknown",
-        arms=arms if arms in _ARMS else "unknown",
-        facing=facing if facing in _FACINGS else "unknown",
-    )
+        return raw
+    return {**raw, **{k: v if v in _KNOWN[k] else "unknown" for k, v in raw.items() if k in _KNOWN}}
 
 
-def _version(payload: dict[str, Any]) -> str:
-    version = payload.get("puppet_version")
-    if not isinstance(version, str):
-        raise PoseCheckFailed(f"{SERVICE_NAME} sent no puppet_version")
-    check_version(version, SUPPORTED_MAJORS, label="puppet_version", error=PoseCheckFailed)
-    return version
+def _labels(labels: PoseLabels | None) -> BodyPoseLabels | None:
+    return None if labels is None else BodyPoseLabels(**labels.model_dump())
+
+
+def _validated(model: type[_M], payload: dict[str, Any], what: str) -> _M:
+    """*payload* as cortex's *model*, or :class:`PoseCheckFailed` naming where and what, never the values."""
+    try:
+        return model.model_validate(payload)
+    except ValidationError as exc:
+        problems = "; ".join(
+            f"{'.'.join(str(p) for p in e['loc']) or what}: {e['msg']}"
+            for e in exc.errors(include_url=False, include_input=False, include_context=False)[:3]
+        )
+        raise PoseCheckFailed(f"{SERVICE_NAME} sent an invalid {what}: {problems}") from None
+    except VersionError as exc:  # another puppet_version major: not a pydantic error, so not wrapped
+        raise PoseCheckFailed(str(exc)) from None
 
 
 def _version_key(version: str) -> tuple[int, ...]:
@@ -143,24 +155,26 @@ def _version_key(version: str) -> tuple[int, ...]:
 def parse_pose(payload: object) -> Posed:
     """A ``POST /pose`` answer (a PoseResult): its primary person's labels, trimmed for ``/stats``.
 
-    Tolerant of fields it does not know; refuses another ``puppet_version``
-    major, or a ``primary`` that names no person.
+    Validated as cortex's ``pose_wire.PoseResult``, so another ``puppet_version``
+    major, a ``primary`` that names no person or a malformed keypoint is refused.
+    What goes on to ``/stats`` is puppet's own JSON, trimmed to the primary person.
     """
     if not isinstance(payload, dict):
         raise PoseCheckFailed(f"{SERVICE_NAME} answered with something other than a PoseResult")
-    version = _version(payload)
-    people, primary = payload.get("people"), payload.get("primary")
-    if not isinstance(people, list):
-        raise PoseCheckFailed(f"{SERVICE_NAME} sent no people list")
+    people = payload.get("people")
+    checked = payload
+    if isinstance(people, list):
+        checked = {
+            **payload,
+            "people": [{**p, "labels": _known_labels(p.get("labels"))} if isinstance(p, dict) else p for p in people],
+        }
+    result = _validated(PoseResult, checked, "PoseResult")
     trimmed = {k: v for k, v in payload.items() if k not in ("people", "primary")}
-    if primary is None:
-        return Posed(version, None, False, {**trimmed, "people": [], "primary": None})
-    if not isinstance(primary, int) or isinstance(primary, bool) or not 0 <= primary < len(people):
-        raise PoseCheckFailed(f"{SERVICE_NAME} named a primary person it did not send")
-    person = people[primary]
-    if not isinstance(person, dict):
-        raise PoseCheckFailed(f"{SERVICE_NAME} sent a person that is not an object")
-    return Posed(version, _labels(person.get("labels")), True, {**trimmed, "people": [person], "primary": 0})
+    person = result.primary_person
+    if result.primary is None or person is None:
+        return Posed(result.puppet_version, None, False, {**trimmed, "people": [], "primary": None})
+    raw_person = payload["people"][result.primary]
+    return Posed(result.puppet_version, _labels(person.labels), True, {**trimmed, "people": [raw_person], "primary": 0})
 
 
 def _name(rel_path: str) -> str:
@@ -321,52 +335,51 @@ def _over_cap(posed: dict[str, Posed], body: bytes) -> str | None:
     return None
 
 
-def _unit(value: object) -> float | None:
-    return round(float(value), 4) if is_number(value) else None
-
-
 def apply_stats(results: list[ImageResult], summary: PoseSummary, payload: object) -> None:
-    """Record a ``PoseSetStats`` answer: each image's cluster (and labels a 1.0 server left out), and the scan's numbers."""
+    """Record a ``PoseSetStats`` answer: each image's cluster (and labels a 1.0 server left out), and the scan's numbers.
+
+    Validated as cortex's ``pose_wire.PoseSetStats``: a malformed answer is refused whole (the scan is then not
+    clustered), never read in part.
+    """
     if not isinstance(payload, dict):
         raise PoseCheckFailed(f"{SERVICE_NAME} answered /stats with something other than PoseSetStats")
-    _version(payload)
-    items, clusters = payload.get("items"), payload.get("clusters")
-    if not isinstance(items, list) or not isinstance(clusters, list):
-        raise PoseCheckFailed(f"{SERVICE_NAME} sent PoseSetStats without items or clusters")
+    items = payload.get("items")
+    if isinstance(items, list):
+        payload = {
+            **payload,
+            "items": [
+                {**i, "labels": _known_labels(i["labels"])} if isinstance(i, dict) and "labels" in i else i
+                for i in items
+            ],
+        }
+    stats = _validated(PoseSetStats, payload, "PoseSetStats")
     by_rel = {r.rel_path: r for r in results}
-    known: set[int] = set()
-    parsed: list[PoseCluster] = []
-    for c in clusters:
-        if not isinstance(c, dict) or not isinstance(c.get("id"), int) or not isinstance(c.get("size"), int):
-            continue
-        medoid = c.get("medoid")
-        parsed.append(
-            PoseCluster(
-                id=c["id"],
-                size=c["size"],
-                share=_unit(c.get("share")) or 0.0,
-                medoid_rel_path=medoid if isinstance(medoid, str) and medoid in by_rel else None,
-            )
-        )
-        known.add(c["id"])
-    for item in items:
-        image = item.get("image") if isinstance(item, dict) else None
-        # A list or object for "image" is unhashable: skip the row like any other malformed one.
-        if not isinstance(image, str) or (row := by_rel.get(image)) is None:
-            continue
-        if row.pose_check not in ("ok", "unusable"):
-            continue  # nobody in frame: nothing to cluster or label
-        cluster = item.get("cluster")
-        usable = item.get("usable") is True and isinstance(cluster, int) and cluster in known
-        row.pose_cluster = cluster if usable else None
+    known = {c.id for c in stats.clusters}
+    for item in stats.items:
+        row = by_rel.get(item.image)
+        if row is None or row.pose_check not in ("ok", "unusable"):
+            continue  # not this scan's, or nobody in frame: nothing to cluster or label
+        usable = item.usable and item.cluster in known
+        row.pose_cluster = item.cluster if usable else None
         row.pose_check = "ok" if usable else "unusable"
-        if row.pose_labels is None:  # a 1.0 server put no labels on its people
-            row.pose_labels = _labels(item.get("labels"))
-    summary.usable = payload.get("usable") if isinstance(payload.get("usable"), int) else None
-    summary.comparable_share = _unit(payload.get("comparable_share"))
-    summary.diversity = _unit(payload.get("diversity"))
-    summary.largest_cluster_share = _unit(payload.get("largest_cluster_share"))
-    summary.clusters = sorted(parsed, key=lambda c: c.id)
+        if row.pose_labels is None and "labels" in item.model_fields_set:  # a 1.0 server put no labels on its people
+            row.pose_labels = _labels(item.labels)
+    summary.usable = stats.usable
+    summary.comparable_share = round(stats.comparable_share, 4)
+    summary.diversity = round(stats.diversity, 4)
+    summary.largest_cluster_share = round(stats.largest_cluster_share, 4)
+    summary.clusters = sorted(
+        (
+            PoseCluster(
+                id=c.id,
+                size=c.size,
+                share=round(c.share, 4),
+                medoid_rel_path=c.medoid if c.medoid in by_rel else None,
+            )
+            for c in stats.clusters
+        ),
+        key=lambda c: c.id,
+    )
 
 
 def pose_images(
