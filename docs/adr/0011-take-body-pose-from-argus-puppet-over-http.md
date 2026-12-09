@@ -37,8 +37,7 @@ The stage runs whenever a puppet URL is configured (curator's `ARGUS_CURATOR_PUP
 [ADR-0012](0012-find-servers-through-cortex-peer-urls.md)); a scan can opt out or require it. It runs after faces and
 the prefilter, sends the primary face as a `face=` hint turned into puppet's EXIF-upright frame, then one `/stats` over
 the whole scan for scan-level clusters; the UIs count selection-level shares (#221). A local parser reads `PoseResult`
-/ `PoseSetStats`, ignores unknown fields and requires `puppet_version` major 1 (replaced by argus-cortex's
-`pose_wire` models: [ADR 0015](0015-read-puppets-wire-through-cortex-pose-wire.md)); HTTP goes through cortex's
+/ `PoseSetStats`, ignores unknown fields and requires `puppet_version` major 1; HTTP goes through cortex's
 `moderation._http` helpers (#221). A failed image keeps null with `pose_check: "failed"`, puppet is given up on after
 8 failures with no success, a garbled `/stats` keeps the labels, and a set over puppet's caps is not sent and not
 truncated: `ScanSummary.pose.skipped` says why (#221). Keypoints are dropped after `/stats` (#221).
