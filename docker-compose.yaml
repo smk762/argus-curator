@@ -104,11 +104,15 @@ services:
       - ~/.cache/argus_curator:/home/curator/.cache/argus_curator
       - ~/.cache/huggingface:/home/curator/.cache/huggingface
       - ~/.insightface:/home/curator/.insightface
-      # The host-wide GPU lease's lock directory, shared by every argus service.
-      # The image runs as uid 1000, so the directory must be writable by it: create
-      # it before the first `up` (`install -d -m 1777 /tmp/argus-gpu`), or Docker
-      # creates it root-owned 755 and the lease can't create its lock file.
-      - ${ARGUS_GPU_LOCK_DIR:-/tmp/argus-gpu}:/run/argus-gpu
+      # The host-wide GPU lease's lock directory, shared by every argus service
+      # (argus-cortex docs/gpu.md, ADR-0014). The image runs as uid 1000, which
+      # reaches it through the argus group (gid 8120, group_add below): create it
+      # root:argus 2770 at boot with the tmpfiles.d line
+      # `d /run/argus-gpu 2770 root argus -`, then `systemd-tmpfiles --create`.
+      # Otherwise Docker creates it root-owned 755 and the lease can't make its
+      # lock file. A world-writable directory (the old /tmp/argus-gpu, 1777)
+      # still works, but cortex warns: any local account could hold the lock.
+      - ${ARGUS_GPU_LOCK_DIR:-/run/argus-gpu}:/run/argus-gpu
       # The suite file: what every Argus service on this host shares (the broker
       # URL and token, the suite-wide detector URLs), read after the environment
       # above (argus_cortex.settings). It is /etc/argus/suite.env, owned by root,
@@ -117,7 +121,7 @@ services:
       # directory is mounted, not the file, so a replaced file is seen and a host
       # without /etc/argus still starts (Docker creates it empty).
       - /etc/argus:/etc/argus:ro
-    # The suite file's group, so the container can read it (mode 640).
+    # The argus group: the suite file's (mode 640) and the GPU lock directory's (2770).
     group_add:
       - "8120"
     deploy:

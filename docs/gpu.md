@@ -40,9 +40,9 @@ load lease, so a cold start does not hold the GPU while weights hit the disk.
   URL, nothing is gated. Every argus process on the
   host must name the same `ARGUS_GPU_LEASE_PATH` on a shared directory.
   Containers have their own `/tmp`, so compose mounts `ARGUS_GPU_LOCK_DIR`
-  (`/tmp/argus-gpu` on the host) at `/run/argus-gpu` and uses
+  (`/run/argus-gpu` on the host) at `/run/argus-gpu` and uses
   `/run/argus-gpu/argus-gpu.lock`; argus-lens must mount the same host
-  directory and use the same file.
+  directory and use the same file. See [The lock directory](#the-lock-directory).
 - With the `[gpu]` extra (which brings NVML), the lease also waits until the card
   has the memory a model needs free, counted across every process on it, so
   ComfyUI or an Ollama-backed SingGuard on the same GPU are included. The
@@ -56,6 +56,31 @@ load lease, so a cold start does not hold the GPU while weights hit the disk.
   InsightFace. If `CUDAExecutionProvider` is missing, uninstall `onnxruntime`
   and reinstall `onnxruntime-gpu` (the GPU image does this and fails the build
   if CUDA is still absent).
+
+## The lock directory
+
+The host lock lives in `/run/argus-gpu`, owned `root:argus` (gid 8120) with mode
+`2770`, as argus-cortex keeps it ([cortex docs/gpu.md](https://github.com/smk762/argus-cortex/blob/dev/docs/gpu.md),
+ADR-0014). The setgid bit gives the lock file group `argus`, and cortex makes it
+`0660`. Compose adds the container to that group (`group_add: "8120"`). `/run`
+is emptied at boot, so a tmpfiles.d line makes the directory:
+
+```sh
+echo 'd /run/argus-gpu 2770 root argus -' | sudo tee /etc/tmpfiles.d/argus-gpu.conf
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/argus-gpu.conf
+```
+
+Create the group first if the host lacks it: `sudo groupadd --gid 8120 argus`.
+A directory every user can write to (the old `/tmp/argus-gpu`, mode `1777`)
+still works, but cortex logs a warning: any local account could take the lock
+and stall every GPU job on the host.
+
+**Moving from `/tmp/argus-gpu`.** Make `/run/argus-gpu` as above. Set
+`ARGUS_GPU_LOCK_DIR=/run/argus-gpu` in `.env` if it named `/tmp/argus-gpu` (the
+compose default is now `/run/argus-gpu`). Every GPU service on the host
+(curator, lens, forge, retina's `singguard` and `faces`) must name the same
+directory, so switch them together, restart them, then remove `/tmp/argus-gpu`
+and any tmpfiles.d line that made it.
 
 ## How much VRAM curator holds
 
