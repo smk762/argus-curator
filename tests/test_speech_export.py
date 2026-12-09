@@ -1398,7 +1398,9 @@ def test_the_speech_report_neutralises_formula_cells(tmp_path: Path) -> None:
     from argus_curator.models import ClipResult
     from argus_curator.speech_export import write_report
 
-    clip = ClipResult(rel_path=" =HYPERLINK(1).wav", abs_path="/tmp/x.wav", duplicate_of="+cmd.wav", accent="@x")
+    clip = ClipResult(
+        rel_path=" =HYPERLINK(1).wav", abs_path=str(tmp_path / "x.wav"), duplicate_of="+cmd.wav", accent="@x"
+    )
     report = tmp_path / "curation_report.csv"
     write_report([clip], {}, {}, {}, report)
     row = next(csv.DictReader(report.open(encoding="utf-8")))
