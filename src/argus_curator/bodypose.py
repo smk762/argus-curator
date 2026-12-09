@@ -43,6 +43,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import structlog
 from argus_cortex.moderation._http import CheckFailed, _request_json, is_number, service_url, sibling_url
+from argus_cortex.peers import peer_auth_headers
 from argus_cortex.wire import check_version
 from PIL import Image
 
@@ -243,7 +244,8 @@ class PuppetClient:
         self.timeout = timeout
 
     def _post(self, url: str, body: bytes, content_type: str, timeout: float) -> object:
-        headers = {"Content-Type": content_type, "X-Argus-Priority": PRIORITY}
+        # ARGUS_PUPPET_API_TOKEN when set (cortex ADR-0012); never over plain http to a host nobody allowed.
+        headers = {"Content-Type": content_type, "X-Argus-Priority": PRIORITY, **peer_auth_headers("puppet", url)}
         for attempt in range(MAX_RETRIES + 1):
             try:
                 return _request_json("POST", url, body, headers, timeout, SERVICE_NAME, PoseCheckFailed)

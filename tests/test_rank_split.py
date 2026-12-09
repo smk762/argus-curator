@@ -242,7 +242,9 @@ def served(tmp_path: Path):
     rows = _files(source, 12, clusters=4)
     summary = _summary(rows, str(source))
     ScanStore(str(tmp_path / "cache")).save(summary)
-    app = create_app(cache_dir=str(tmp_path / "cache"), source_root=str(source), export_root=str(exports))
+    app = create_app(
+        open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(source), export_root=str(exports)
+    )
     return TestClient(app), summary.scan_id, exports
 
 

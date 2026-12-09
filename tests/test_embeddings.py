@@ -346,7 +346,7 @@ def test_select_route_uses_held_embeddings_and_refuses_without_them(tmp_path: Pa
 
     source = tmp_path / "src"
     source.mkdir()
-    app = create_app(cache_dir=str(tmp_path / "cache"), source_root=str(source))
+    app = create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(source))
     client = TestClient(app)
     pool, vecs = _burst_pool()
     summary = _summary(True)

@@ -625,6 +625,10 @@ def caption_url_problem(caption_url: str) -> str | None:
     return f"{host}:{port} is not listed in {CAPTION_HOSTS_ENV}"
 
 
+# Lens's own name for its token before the suite-wide ARGUS_LENS_API_TOKEN (lens ADR-0020); read first.
+LENS_LEGACY_TOKEN_ENV = "LENS_API_TOKEN"
+
+
 def _post_manifest_to_lens(manifest_path: Path, caption_url: str) -> bool:
     """Optionally POST the manifest to argus-lens for a one-click curate->caption run.
 
@@ -645,6 +649,7 @@ def _post_manifest_to_lens(manifest_path: Path, caption_url: str) -> bool:
         return False
     try:
         from argus_cortex.net import fetch
+        from argus_cortex.peers import peer_auth_headers
     except Exception:
         logger.warning("caption_handoff_skipped", reason="argus-cortex>=0.8 (argus_cortex.net) not installed")
         return False
@@ -659,7 +664,12 @@ def _post_manifest_to_lens(manifest_path: Path, caption_url: str) -> bool:
             caption_url,
             method="POST",
             content=encoded.read(),
-            headers={"Content-Type": encoded.headers["Content-Type"]},
+            # Lens's service token (ARGUS_LENS_API_TOKEN, or lens's older LENS_API_TOKEN): lens refuses a POST
+            # without it off loopback. Kept back over plain http to a host not in ARGUS_PLAIN_HTTP_KEY_HOSTS.
+            headers={
+                "Content-Type": encoded.headers["Content-Type"],
+                **peer_auth_headers("lens", caption_url, LENS_LEGACY_TOKEN_ENV),
+            },
             allow_hosts=caption_allowed_hosts(),
             timeout=30.0,
         )

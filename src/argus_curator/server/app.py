@@ -14,6 +14,13 @@ Routes (section 4 of the brief):
     POST /upload           -> save images into a folder under the source root
     POST /export           -> ExportResult
 
+Every route that isn't a read (any method but GET, HEAD, OPTIONS) needs
+``Authorization: Bearer $ARGUS_CURATOR_API_TOKEN``, through one app-wide
+dependency (cortex ``server.api_token``, docs/adr/0014). With the variable
+unset those routes answer 503 unless ``create_app(open_without_token=True)``,
+which ``serve`` passes only when it binds loopback. Curator has no ``/admin``
+route, so nothing is exempt.
+
 ``POST /scan/folder`` (and its stream) with ``target_profile.modality`` ``speech``
 scans the folder's WAV/FLAC clips instead (#186): rows in ``clips``, no export yet.
 """
@@ -41,9 +48,9 @@ try:
     from argus_cortex.gpu import aregistered
     from argus_cortex.limits import BadInput, TooLarge, read_body, read_upload
     from argus_cortex.net import UrlRefused, check_url
-    from argus_cortex.server import WriteGuard, cross_site_refuse, env_flag
+    from argus_cortex.server import WriteGuard, api_token, api_token_required, cross_site_refuse, env_flag
     from argus_cortex.service import install_health
-    from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+    from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
     from fastapi.responses import FileResponse, Response, StreamingResponse
 except ImportError as exc:  # pragma: no cover
     raise ImportError("Server requires: pip install argus-curator[server]") from exc
@@ -573,6 +580,11 @@ def _faces_from_bytes(data: bytes, body: bool = False) -> dict[str, Any]:
     return out
 
 
+# The service token every route that isn't a read needs (cortex ADR-0012, docs/adr/0014): the name is
+# argus_cortex.peers.peer_token_env("curator"), so one suite-file line reaches curator and its callers.
+API_TOKEN_ENV = "ARGUS_CURATOR_API_TOKEN"
+
+
 def create_app(
     cors: bool = False,
     cors_origins: list[str] | None = None,
@@ -583,6 +595,7 @@ def create_app(
     export_root: str | None = None,
     allow_move: bool | None = None,
     allow_delete: bool | None = None,
+    open_without_token: bool = False,
 ) -> FastAPI:
     """Create the curator FastAPI application.
 
@@ -595,6 +608,10 @@ def create_app(
     or ``CURATOR_DEVMODE=1``); without it, only an under-18 exposed image.
     *trusted_hosts* (``CURATOR_TRUSTED_HOSTS``) names the DNS names a same-host
     browser write may come through; an IP literal or ``localhost`` needs none.
+
+    Every route that isn't a read needs ``ARGUS_CURATOR_API_TOKEN`` as a bearer
+    token. With it unset they answer 503 unless *open_without_token*, which
+    ``serve`` passes only for a loopback bind; an embedder is closed by default.
     """
 
     @contextlib.asynccontextmanager
@@ -610,6 +627,9 @@ def create_app(
         description="LoRA-native dataset curation: score, dedup, face-cluster, export.",
         version=__version__,
         lifespan=lifespan,
+        # One app-wide dependency, so a route added later is covered without being named. No route is exempt:
+        # curator has no /admin route with a token of its own.
+        dependencies=[Depends(api_token(API_TOKEN_ENV, open_without_token=open_without_token))],
     )
 
     if cors_origins is None:
@@ -771,6 +791,9 @@ def create_app(
             "speech_manifest_version": SPEECH_MANIFEST_VERSION,
             # The host-wide GPU lease curator takes on CUDA: "none", "lease" or "broker".
             "gpu_coordinator": gpu_coordinator().name,
+            # Whether a write (any method but GET/HEAD/OPTIONS) needs ARGUS_CURATOR_API_TOKEN now (docs/adr/0014),
+            # so a UI asks for the token before a refused write.
+            "api_token_required": api_token_required(API_TOKEN_ENV, open_without_token),
         }
 
     # GET /health is cortex's ServiceHealth (one shape for the suite, argus-iris's directory reads it) with
