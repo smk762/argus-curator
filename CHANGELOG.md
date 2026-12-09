@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A caption hand-off lens refuses with `401` or `503` logs why: a token that was missing or didn't match `LENS_API_TOKEN` / `ARGUS_LENS_API_TOKEN`, or a lens with no token of its own (#285). The token is never logged.
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
 - **For operators.** The image runs as uid/gid 1000 (`curator`, `HOME=/home/curator`), not root, as argus-lens
   does. Compose mounts the caches at `/home/curator/.cache/argus_curator`, `/home/curator/.cache/huggingface` and

@@ -14,6 +14,7 @@ import argus_cortex.net as cortex_net
 import httpx
 import pytest
 from argus_cortex.server import DEFAULT_BIND, READ_METHODS
+from structlog.testing import capture_logs
 
 from argus_curator import bodypose, export
 
@@ -144,12 +145,12 @@ def test_serve_binds_cortexs_default_bind() -> None:
 # --- the tokens curator sends -------------------------------------------------------
 
 
-def _lens(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
+def _lens(monkeypatch: pytest.MonkeyPatch, status: int = 200) -> list[httpx.Request]:
     seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return httpx.Response(200, json={"ok": True})
+        return httpx.Response(status, json={"ok": status == 200})
 
     monkeypatch.setattr(
         cortex_net,
@@ -192,6 +193,28 @@ def test_the_caption_hand_off_sends_no_header_without_a_token(tmp_path: Path, mo
     seen = _lens(monkeypatch)
     assert export._post_manifest_to_lens(_manifest(tmp_path), "https://lens:8100/caption/manifest") is True
     assert "authorization" not in seen[0].headers
+
+
+@pytest.mark.parametrize(
+    ("status", "token", "cause"),
+    [
+        (401, "made-up-lens-token", "refused the token sent"),
+        (401, None, "no token was sent"),
+        (503, None, "no LENS_API_TOKEN of its own"),
+        (500, None, "lens answered 500"),
+    ],
+)
+def test_a_refused_hand_off_names_the_token_cause_and_never_the_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int, token: str | None, cause: str
+) -> None:
+    _lens(monkeypatch, status)
+    if token is not None:
+        monkeypatch.setenv("ARGUS_LENS_API_TOKEN", token)
+    with capture_logs() as logs:
+        assert export._post_manifest_to_lens(_manifest(tmp_path), "https://lens:8100/caption/manifest") is False
+    (event,) = [e for e in logs if e["event"] == "caption_handoff_failed"]
+    assert cause in event["error"] and event["host"] == "lens"
+    assert "made-up-lens-token" not in repr(logs) and "/caption/manifest" not in repr(logs)
 
 
 def test_the_puppet_client_sends_puppets_token(monkeypatch: pytest.MonkeyPatch) -> None:
