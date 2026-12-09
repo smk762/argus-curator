@@ -73,9 +73,12 @@ sudo systemd-tmpfiles --create /etc/tmpfiles.d/argus-gpu.conf
 ```
 
 Create the group first if the host lacks it: `sudo groupadd --gid 8120 argus`.
-A directory every user can write to (the old `/tmp/argus-gpu`, mode `1777`)
-still works, but cortex logs a warning: any local account could take the lock
-and stall every GPU job on the host.
+`/run/argus-gpu` is the only supported layout. A directory every user can write
+to (the old `/tmp/argus-gpu`, mode `1777`) is unsupported: any local account
+could take or remove the lock and stall every GPU job on the host. Cortex still
+takes a lock there and logs a warning, so an unmigrated host keeps running, but
+curator's compose, docs and tests assume `/run/argus-gpu`. Move before you next
+upgrade curator.
 
 **Moving from `/tmp/argus-gpu`.** Make `/run/argus-gpu` as above. Set
 `ARGUS_GPU_LOCK_DIR=/run/argus-gpu` in `.env` if it named `/tmp/argus-gpu` (the
@@ -104,7 +107,13 @@ now. Two settings keep that high-water mark close to the lease asks
 On release, each lease reports the VRAM the process holds as `peak_vram_mb`, so
 iris's leases table shows the real figure. NVML lists processes by host PID, so
 inside a container curator finds itself only with `pid: host` in compose.
-Without it nothing is reported.
+Without it nothing is reported, and the leases work the same.
+
+That report is optional, and compose leaves `pid: host` out. It costs isolation:
+the container shares the host's process namespace, so it sees every process on
+the host and their command lines, and can read the environment of, and signal,
+any process its user owns. Curator runs as uid 1000, so that is every process
+uid 1000 owns on the host. Add it only on a host where that is acceptable.
 
 ## The argus-iris GPU broker
 
