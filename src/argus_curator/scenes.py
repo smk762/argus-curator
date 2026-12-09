@@ -17,6 +17,8 @@ ONNX once.
 from __future__ import annotations
 
 import io
+import os
+import tempfile
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -172,15 +174,21 @@ def fetch_weights(arch: str) -> Path:
     dest = MODEL_DIR / "src" / url.rsplit("/", 1)[1]
     if not (dest.is_file() and sha256(dest) == expected):
         dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(dest.suffix + ".part")
-        with urllib.request.urlopen(url, timeout=60) as resp, tmp.open("wb") as f:  # noqa: S310 - fixed URL, hash-checked
-            while chunk := resp.read(1 << 20):
-                f.write(chunk)
-        digest = sha256(tmp)
-        if digest != expected:
+        # A temp name of its own, so two fetches at once never write one file,
+        # and removed on any failure, so a broken transfer leaves nothing behind.
+        fd, name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".part")
+        tmp = Path(name)
+        try:
+            with os.fdopen(fd, "wb") as f, urllib.request.urlopen(url, timeout=60) as resp:  # noqa: S310 - fixed URL, hash-checked
+                while chunk := resp.read(1 << 20):
+                    f.write(chunk)
+            digest = sha256(tmp)
+            if digest != expected:
+                raise ModelUnavailable(f"download of {url} does not match the pinned sha256 (got {digest})")
+            tmp.replace(dest)
+        except BaseException:
             tmp.unlink(missing_ok=True)
-            raise ModelUnavailable(f"download of {url} does not match the pinned sha256 (got {digest})")
-        tmp.replace(dest)
+            raise
     return dest
 
 

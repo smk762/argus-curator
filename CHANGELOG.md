@@ -51,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `places365-convert`'s weight download writes to a temp file of its own, so two fetches at once no longer share
+  one `.part` file, and a transfer that breaks (a timeout, a reset) leaves nothing behind on disk.
 - `docker-compose.cpu.yaml` (`COMPOSE_FILE=docker-compose.yaml:docker-compose.cpu.yaml` in `.env`) builds the CPU
   image without the GPU reservation. Before, `CURATOR_GPU=0` changed the image, but the reservation still stopped
   `docker compose up` on a host with no NVIDIA runtime.

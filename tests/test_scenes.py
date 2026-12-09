@@ -157,6 +157,51 @@ def test_fetch_weights_refuses_a_bad_download(monkeypatch: pytest.MonkeyPatch, t
     assert not any(tmp_path.rglob("*.pth.tar*"))  # nothing unverified left behind
 
 
+class _Body(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+
+def test_fetch_weights_leaves_nothing_when_the_transfer_breaks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    class _Broken(_Body):
+        def read(self, size: int | None = -1) -> bytes:
+            if self.tell():
+                raise ConnectionResetError("reset mid-transfer")
+            return super().read(4)
+
+    monkeypatch.setattr(scenes, "MODEL_DIR", tmp_path)
+    monkeypatch.setattr(scenes.urllib.request, "urlopen", lambda url, timeout: _Broken(b"partial download"))
+    with pytest.raises(ConnectionResetError):
+        scenes.fetch_weights("resnet18")
+    assert not [p for p in tmp_path.rglob("*") if p.is_file()]
+
+
+def test_two_fetches_at_once_do_not_share_a_temp_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import hashlib
+
+    payload = b"weights" * 1000
+    url, _ = scenes.WEIGHTS["resnet18"]
+    monkeypatch.setitem(scenes.WEIGHTS, "resnet18", (url, hashlib.sha256(payload).hexdigest()))
+    monkeypatch.setattr(scenes, "MODEL_DIR", tmp_path)
+    inner: list[Path] = []
+
+    class _Racing(_Body):
+        def read(self, size: int | None = -1) -> bytes:
+            if not inner:  # a second fetch starts and finishes while this one is mid-transfer
+                monkeypatch.setattr(scenes.urllib.request, "urlopen", lambda url, timeout: _Body(payload))
+                inner.append(scenes.fetch_weights("resnet18"))
+            return super().read(size)
+
+    monkeypatch.setattr(scenes.urllib.request, "urlopen", lambda url, timeout: _Racing(payload))
+    dest = scenes.fetch_weights("resnet18")
+    assert inner == [dest]
+    assert dest.read_bytes() == payload
+    assert [p.name for p in dest.parent.iterdir()] == [dest.name]
+
+
 def test_fetch_weights_opens_only_http_urls(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     def _no_open(url, timeout):  # pragma: no cover - must not be reached
         raise AssertionError(f"opened {url}")
