@@ -53,14 +53,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `places365-convert`'s weight download writes to a temp file of its own, so two fetches at once no longer share
   one `.part` file, and a transfer that breaks (a timeout, a reset) leaves nothing behind on disk.
+- The release workflow publishes one image at a time (a `concurrency` group per image), and only the newest final
+  release moves `latest`. Before, a cortex dispatch that had resolved an older tag could finish after a newer tag's
+  run and point `latest` (and its `X.Y` tags) back at the older image. A dispatch for a tag that is no longer the
+  newest now pushes nothing.
 - `docker-compose.cpu.yaml` (`COMPOSE_FILE=docker-compose.yaml:docker-compose.cpu.yaml` in `.env`) builds the CPU
   image without the GPU reservation. Before, `CURATOR_GPU=0` changed the image, but the reservation still stopped
   `docker compose up` on a host with no NVIDIA runtime.
 - `--xmp-sources` keeps a sidecar's face regions when one of them is not curator's (drawn in a photo app), and
   writes the names and content rating beside them. Before, curator's regions replaced them.
-- A speech selection drops a near-duplicate clip only while its original is kept. When a request filter, the
-  consent gate or `min_score` leaves the original out, the best eligible copy stands in for it. A copy of an
-  under-18 speaker's clip still never does. Before, both were lost.
+- A speech selection drops a near-duplicate clip only while its original is kept. When a request filter,
+  `min_score` or a cap (per speaker, per accent, `max_keep`) leaves the original out, the best eligible copy that
+  fits stands in for it. A copy of an under-18 speaker's clip, or of a clip the consent gate left out, never does:
+  it is the same recording. Before, both were lost.
+- `min_hours_per_speaker` holds on what a speech selection keeps: a speaker the per-speaker, per-accent or
+  `max_keep` caps leave under the floor is dropped whole (`speaker-under-min-hours`), and the others take the room.
+  Before, the floor was checked before the caps, so a kept speaker could end up under it.
 - The same stand-in applies when the original is not in the scan at all (its row was dropped). Before, every copy
   was dropped and the content was lost.
 - A `mode="move"` export of a link that points through a link already at the destination (`src -> dst -> X`)
