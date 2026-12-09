@@ -582,7 +582,9 @@ def speech_server(tmp_path: Path) -> tuple[TestClient, Path]:
     clip(source / "spk2" / "untranscribed.wav", seed=5)
     exports = tmp_path / "exports"
     exports.mkdir()
-    app = create_app(cache_dir=str(tmp_path / "cache"), source_root=str(source), export_root=str(exports))
+    app = create_app(
+        open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(source), export_root=str(exports)
+    )
     return TestClient(app), source
 
 

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Breaking, for operators: every write route needs `ARGUS_CURATOR_API_TOKEN` on a server that isn't bound to
+  loopback** ([ADR 0014](docs/adr/0014-require-a-service-token-for-write-routes-off-loopback.md), argus-cortex
+  ADR-0012). Every route whose method isn't `GET`, `HEAD` or `OPTIONS` (scan and its stream, select, `/faces`,
+  cancel, purge, `DELETE /scan/{id}`, delete, upload, export and its stream) takes `Authorization: Bearer <token>`:
+  a missing or wrong token is a `401`, and with the variable unset those routes answer `503`. **The Docker image
+  binds `0.0.0.0` inside the container, so every Docker deployment must set it in `.env`** (compose passes it
+  through), even one published on `127.0.0.1`. A `serve` bound to loopback with no token set stays open; once set,
+  the token is required there too. Reads are unchanged, and `/health` gains `api_token_required`. Callers must send
+  the token: argus-studio (`/curate`), argus-cull, argus-mint and argus-mask.
+- `create_app` gains `open_without_token` (default `False`): an embedder that serves the app itself is closed
+  without the token unless it passes `True`.
+- The lens caption hand-off sends lens's service token (`LENS_API_TOKEN`, else `ARGUS_LENS_API_TOKEN`), and the
+  argus-puppet client sends `ARGUS_PUPPET_API_TOKEN`, when set, through argus-cortex's `peers.peer_auth_headers`:
+  never over plain `http://` to a host that isn't loopback or listed in `ARGUS_PLAIN_HTTP_KEY_HOSTS`.
+- Requires argus-cortex 0.20.
+
 ### Changed
 
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.

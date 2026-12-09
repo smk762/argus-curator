@@ -159,7 +159,9 @@ argus-curator serve --cors --port 8101 --source-root /data/images --export-root 
 ```
 
 Scans and exports then run over HTTP (`POST /scan/folder`, `POST /export`);
-see the [HTTP API](docs/http-api.md). Each uploaded file is capped at
+see the [HTTP API](docs/http-api.md). Every write (any method but `GET`, `HEAD`, `OPTIONS`) needs
+`ARGUS_CURATOR_API_TOKEN` as a bearer token on a server that isn't bound to loopback, the Docker image included: with
+it unset those routes answer `503` ([API token](docs/http-api.md#api-token)). Each uploaded file is capped at
 `CURATOR_MAX_UPLOAD_MB` (default 50 MiB; a larger one gets 413).
 
 An image with a MiVOLO age under 18 and any exposed nudity score in the frame

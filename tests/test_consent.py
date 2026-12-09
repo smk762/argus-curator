@@ -600,7 +600,12 @@ def server(faces_stub: dict, consent_set: Path, tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr("argus_curator.server.app.mivolo_available", lambda: True)
     exports = tmp_path / "exports"
     exports.mkdir()
-    app = create_app(cache_dir=str(tmp_path / "cache"), source_root=str(consent_set.parent), export_root=str(exports))
+    app = create_app(
+        open_without_token=True,
+        cache_dir=str(tmp_path / "cache"),
+        source_root=str(consent_set.parent),
+        export_root=str(exports),
+    )
     return TestClient(app)
 
 

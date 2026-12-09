@@ -228,7 +228,7 @@ def test_readings_stay_out_of_every_api_dump() -> None:
 def test_get_scan_does_not_serve_readings(tmp_path: Path) -> None:
     cache = tmp_path / "cache"
     ScanStore(cache).save(_summary([_row("a")], {"face_1": 1}))
-    client = TestClient(create_app(cache_dir=str(cache)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(cache)))
 
     resp = client.get("/scan/s")
 
@@ -257,7 +257,7 @@ def test_readings_leave_with_the_scan(tmp_path: Path) -> None:
     assert store.load("s").results[0].faces[0].readings is not None
     assert [p.name for p in cache.iterdir()] == ["s.json"]
 
-    client = TestClient(create_app(cache_dir=str(cache)))
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(cache)))
     assert client.post("/scans/purge").status_code == 200
     assert list(cache.iterdir()) == []
 

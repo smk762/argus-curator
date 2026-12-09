@@ -1040,7 +1040,12 @@ def test_select_route_reports_the_second_voice_distance(tmp_path: Path, fake_spe
     _record(source / "consent.json", [source / "clips" / "s2_0.wav"])
     (tmp_path / "exports").mkdir()
     client = TestClient(
-        create_app(cache_dir=str(tmp_path / "cache"), source_root=str(source), export_root=str(tmp_path / "exports"))
+        create_app(
+            open_without_token=True,
+            cache_dir=str(tmp_path / "cache"),
+            source_root=str(source),
+            export_root=str(tmp_path / "exports"),
+        )
     )
     scan = {"folder": "", "target_profile": {"modality": "speech"}, "speech": {"speakers": True}}
     scan_id = client.post("/scan/folder", json=scan).json()["scan_id"]
@@ -1190,7 +1195,12 @@ def served(tmp_path: Path, fake_speakers: list[tuple[int, ...]]) -> tuple[TestCl
     exports = tmp_path / "exports"
     exports.mkdir()
     client = TestClient(
-        create_app(cache_dir=str(tmp_path / "cache"), source_root=str(source), export_root=str(exports))
+        create_app(
+            open_without_token=True,
+            cache_dir=str(tmp_path / "cache"),
+            source_root=str(source),
+            export_root=str(exports),
+        )
     )
     resp = client.post(
         "/scan/folder", json={"folder": "", "target_profile": {"modality": "speech"}, "speech": {"speakers": True}}
@@ -1244,7 +1254,11 @@ def test_speech_move_needs_the_gate_and_drops_the_moved_clips(tmp_path: Path, fa
     exports.mkdir()
     body = {"dest": "set", "mode": "move", "speech": CORPUS}
     scan = {"folder": "", "target_profile": {"modality": "speech"}}
-    closed = TestClient(create_app(cache_dir=str(tmp_path / "c1"), source_root=str(source), export_root=str(exports)))
+    closed = TestClient(
+        create_app(
+            open_without_token=True, cache_dir=str(tmp_path / "c1"), source_root=str(source), export_root=str(exports)
+        )
+    )
     scan_id = closed.post("/scan/folder", json=scan).json()["scan_id"]
     before = sorted(p.name for p in (source / "clips").iterdir())
     assert len(before) == 2 * CLIPS_PER_SPEAKER
@@ -1252,7 +1266,13 @@ def test_speech_move_needs_the_gate_and_drops_the_moved_clips(tmp_path: Path, fa
     assert resp.status_code == 403
     assert sorted(p.name for p in (source / "clips").iterdir()) == before  # the refused move moved nothing
     assert not any(exports.iterdir())
-    app = create_app(cache_dir=str(tmp_path / "c2"), source_root=str(source), export_root=str(exports), allow_move=True)
+    app = create_app(
+        open_without_token=True,
+        cache_dir=str(tmp_path / "c2"),
+        source_root=str(source),
+        export_root=str(exports),
+        allow_move=True,
+    )
     client = TestClient(app)
     scan_id = client.post("/scan/folder", json=scan).json()["scan_id"]
     resp = client.post("/export", json={**body, "scan_id": scan_id, "speech": {**CORPUS, "speakers": ["s1"]}})
@@ -1272,7 +1292,12 @@ def test_select_and_export_routes_bind_a_consented_voice_and_refuse_after_a_rest
 
     def app() -> TestClient:
         return TestClient(
-            create_app(cache_dir=str(tmp_path / "cache"), source_root=str(source), export_root=str(exports))
+            create_app(
+                open_without_token=True,
+                cache_dir=str(tmp_path / "cache"),
+                source_root=str(source),
+                export_root=str(exports),
+            )
         )
 
     client = app()

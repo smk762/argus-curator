@@ -22,6 +22,10 @@ services:
     environment:
       # The peer label above, reported back in GET /health.
       - ARGUS_PEER=curator
+      # Bearer token every write route needs (docs/adr/0014). The container binds
+      # 0.0.0.0, so with it unset those routes answer 503: set it in .env (or the
+      # suite file). Callers (studio, cull, mint, mask) send the same value.
+      - ARGUS_CURATOR_API_TOKEN=${ARGUS_CURATOR_API_TOKEN:-}
       # The image runs as uid 1000 with HOME=/home/curator; the caches below are mounted there.
       - HOME=/home/curator
       - CURATOR_SOURCE_PATH=/data/images
@@ -95,6 +99,10 @@ services:
       # The only hosts an export's caption_url may name, public or not (host or host:port,
       # comma-separated), e.g. lens:8100. Empty: the hand-off is off (400).
       - CURATOR_CAPTION_ALLOWED_HOSTS=${CURATOR_CAPTION_ALLOWED_HOSTS-}
+      # Lens's service token for that hand-off (else the suite-wide ARGUS_LENS_API_TOKEN),
+      # and the plain-http hosts a token may be sent to (e.g. lens).
+      - LENS_API_TOKEN=${LENS_API_TOKEN-}
+      - ARGUS_PLAIN_HTTP_KEY_HOSTS=${ARGUS_PLAIN_HTTP_KEY_HOSTS-}
     volumes:
       # Dataset mount the curator scans and serves /thumb from.
       - ${CURATOR_SOURCE_PATH:-./data}:/data/images

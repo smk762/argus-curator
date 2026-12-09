@@ -44,6 +44,8 @@ def test_the_server_registers_with_iris_at_startup_and_signs_off_at_shutdown(
             registered.set()
         return httpx.Response(200, json={})
 
+    # argus-cortex 0.20 keeps a token off plain http to a host nobody listed, decided when the client is built.
+    monkeypatch.setenv("ARGUS_PLAIN_HTTP_KEY_HOSTS", "iris")
     broker = BrokerCoordinator(
         "http://iris:8120",
         tenant="argus-curator",
@@ -53,7 +55,7 @@ def test_the_server_registers_with_iris_at_startup_and_signs_off_at_shutdown(
         detect_container=False,
     )
     monkeypatch.setattr(runtime, "_coordinator", broker)
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(open_without_token=True)) as client:
         assert registered.wait(5), "no registration at startup"
         assert client.get("/health").json()["gpu_coordinator"] == "broker"
     method, path, body = seen[0]
@@ -66,5 +68,5 @@ def test_the_server_registers_with_iris_at_startup_and_signs_off_at_shutdown(
 def test_an_unreachable_broker_does_not_stop_the_server_starting(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(_REPO)
     monkeypatch.setenv("ARGUS_GPU_BROKER_URL", "http://127.0.0.1:1")
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(open_without_token=True)) as client:
         assert client.get("/health").status_code == 200

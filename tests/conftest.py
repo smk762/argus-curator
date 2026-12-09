@@ -64,6 +64,13 @@ _CONFIG_ENV = (
     "ARGUS_WATERMARK_URL",
     "ARGUS_SINGGUARD_URL",
     "ARGUS_PUPPET_URL",
+    # Service tokens (cortex ADR-0012): curator's own would close the write routes under test, and a peer's
+    # would be sent to the fakes. Tests set them explicitly.
+    "ARGUS_CURATOR_API_TOKEN",
+    "ARGUS_LENS_API_TOKEN",
+    "LENS_API_TOKEN",
+    "ARGUS_PUPPET_API_TOKEN",
+    "ARGUS_PLAIN_HTTP_KEY_HOSTS",
     # What a container is told about itself; /health reports them.
     "ARGUS_BUILD",
     "ARGUS_PEER",

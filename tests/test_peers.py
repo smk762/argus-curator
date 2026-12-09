@@ -125,7 +125,7 @@ def test_a_suite_file_others_can_read_configures_nothing(monkeypatch: pytest.Mon
 
 @pytest.fixture
 def client(dataset: Path, tmp_path: Path) -> TestClient:
-    return TestClient(create_app(cache_dir=str(tmp_path / "cache"), source_root=str(dataset)))
+    return TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(dataset)))
 
 
 def test_a_required_check_with_no_url_anywhere_is_still_refused(client: TestClient) -> None:
@@ -217,7 +217,9 @@ def test_health_answers_the_cheap_probe_and_names_its_peer_label(
     dataset: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("ARGUS_PEER", "curator")
-    client = TestClient(create_app(cache_dir=str(tmp_path / "cache"), source_root=str(dataset)))
+    client = TestClient(
+        create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(dataset))
+    )
     resp = client.get("/health", params={"checks": "0"})
     assert resp.status_code == 200
     assert resp.json()["peer"] == "curator" and resp.json()["status"] == "ok"
