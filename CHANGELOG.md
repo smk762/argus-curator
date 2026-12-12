@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The bundled `nudenet` service is `ghcr.io/smk762/argus-retina-nudenet:0.4.0`, still pinned by the tag's OCI index digest. `/infer` is unchanged. `/health` also speaks argus-cortex's `ServiceHealth` and still answers `200` while the model loads.
+
 ## [0.26.0] - 2026-12-09
 
 ### Security
