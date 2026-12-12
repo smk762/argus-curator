@@ -386,9 +386,13 @@ STEMS = [
 ]
 EXTS = [".jpg", ".JPG", ".png", ".jpeg", ""]
 DIRS = ["", "", "a/", "A/", "b/", "a/b/", "\u00e9/", "e\u0301/"]
-free_names = st.text(st.characters(exclude_characters="/\x00"), min_size=1, max_size=6).filter(
-    lambda s: s not in (".", "..")
+# Any character a name on disk can decode to: text, or a byte that was not UTF-8 (U+DC80 to U+DCFF, surrogateescape).
+# No other lone surrogate: os.listdir never hands one over, and the name hash could not encode it.
+name_chars = st.one_of(
+    st.characters(codec="utf-8", exclude_characters="/\x00"),
+    st.characters(min_codepoint=0xDC80, max_codepoint=0xDCFF),
 )
+free_names = st.text(name_chars, min_size=1, max_size=6).filter(lambda s: s not in (".", ".."))
 names = st.one_of(st.builds(lambda stem, ext: stem + ext, st.sampled_from(STEMS), st.sampled_from(EXTS)), free_names)
 rel_paths = st.builds(lambda folder, name: folder + name, st.sampled_from(DIRS), names)
 
