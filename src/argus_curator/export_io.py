@@ -38,9 +38,10 @@ def _norm_name(name: str) -> str:
 
     Destination filesystems may be case-insensitive (APFS/NTFS/exFAT/SMB) or
     Unicode-normalising, so names differing only in case or normal form must
-    count as one destination entry.
+    count as one destination entry. Unicode's canonical caseless match: folding
+    case can leave combining marks out of order, so the folded name is normalised too.
     """
-    return unicodedata.normalize("NFC", name).casefold()
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
 
 
 # The export's own files sit at the root of the destination. With sidecars
