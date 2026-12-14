@@ -2,13 +2,87 @@
  "version": 1,
  "tools": {
   "ruff": "0.15.16",
-  "semgrep": "1.180.0"
+  "semgrep": "1.188.0",
+  "pyyaml": "6.0.4"
  },
+ "rules": [
+  "admin-fail-open",
+  "agent-instruction-owners",
+  "agpl-import",
+  "blocking-in-async",
+  "compose-loopback",
+  "cortex-copy",
+  "cortex-fs-copy",
+  "data-path-join",
+  "dockerfile-user-copy",
+  "entrypoints-on-top",
+  "handler-scans-all",
+  "handrolled-health",
+  "missing-timeout",
+  "model-call-bypass",
+  "peer-url-fallback",
+  "predictable-tmp",
+  "request-path-to-fs",
+  "request-url-outbound",
+  "service-peer-label",
+  "sibling-checkout-read",
+  "silent-except",
+  "token-compare",
+  "urllib-scheme-allowlist"
+ ],
  "entries": [
+  {
+   "rule": "agent-instruction-owners",
+   "path": ".cursor/rules/agent-coding-packs.mdc",
+   "text": "---",
+   "count": 1
+  },
+  {
+   "rule": "agent-instruction-owners",
+   "path": "AGENTS.md",
+   "text": "<!-- ai-audit:agent-packs:start -->",
+   "count": 1
+  },
+  {
+   "rule": "cortex-fs-copy",
+   "path": "src/argus_curator/server/app.py",
+   "text": "def _resolve_within(root: Path, rel: str) -> Path:",
+   "count": 1
+  },
+  {
+   "rule": "cortex-fs-copy",
+   "path": "src/argus_curator/speech_corpus.py",
+   "text": "def _inside(root: Path, path: Path) -> Path | None:",
+   "count": 1
+  },
+  {
+   "rule": "dockerfile-user-copy",
+   "path": "tests/test_container.py",
+   "text": "assert re.search(r\"useradd --uid 1000 --gid 1000 .*--home-dir /home/curator\", text)",
+   "count": 1
+  },
+  {
+   "rule": "dockerfile-user-copy",
+   "path": "tests/test_container.py",
+   "text": "users = re.findall(r\"^\\s*USER\\s+(\\S+)\", stages[-1], flags=re.MULTILINE | re.IGNORECASE)",
+   "count": 1
+  },
+  {
+   "rule": "entrypoints-on-top",
+   "path": "src/argus_curator/cli.py",
+   "text": "\"\"\"argus-curator CLI \u2014 ``serve`` and ``scan`` (renamed curate_by_rating.py).\"\"\"",
+   "count": 1
+  },
   {
    "rule": "silent-except",
    "path": "src/argus_curator/crops.py",
    "text": "except Exception: # pragma: no cover - older Pillow",
+   "count": 1
+  },
+  {
+   "rule": "urllib-scheme-allowlist",
+   "path": "src/argus_curator/watermarks.py",
+   "text": "with _OPENER.open(urllib.request.Request(url, headers=headers), timeout=HEALTH_TIMEOUT): # noqa: S310",
    "count": 1
   }
  ]
