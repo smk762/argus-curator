@@ -110,6 +110,7 @@ def test_gpu_tenant_manifest_declares_every_leased_model() -> None:
         "mos",
         "speakers",
         "language",
+        "guard-judge",
     }  # bodies run inside the faces lease
     assert {k.kind for k in manifest.kinds} == leased
     for model in leased:

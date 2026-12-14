@@ -53,6 +53,41 @@ ARGUS_CURATOR_SINGGUARD_WORKERS=2                        # concurrent requests (
 ARGUS_CURATOR_SINGGUARD_CONTEXT=age,folder,caption,scene # optional: what the scan knows, sent as request text
 ```
 
+## When SingGuard gives no verdict
+
+SingGuard's `slow` reasoning (and `cascade`'s slow half) can go round in circles on a frame
+at a policy's edge, such as a film still with a pointed handgun under `adult-cautious`, and
+run out of tokens before it answers. Decoding is greedy, so that frame fails the same way on
+every run: the server answers HTTP 500 (argus-retina) or 502 (a proxy in front of it), and
+the scan records a failed check. A **guard judge** can decide those frames instead
+([ADR 0016](adr/0016-let-a-local-judge-decide-when-singguard-gives-no-verdict.md)):
+
+```bash
+ARGUS_CURATOR_GUARD_JUDGE_URL=http://<LAN_HOST>:11434   # a self-hosted Ollama; else ARGUS_GUARD_JUDGE_URL
+ARGUS_CURATOR_GUARD_JUDGE_MODEL=qwen3-vl:8b-instruct     # default
+ARGUS_CURATOR_GUARD_JUDGE_TIMEOUT=120                    # seconds per image (default 120)
+```
+
+The judge sees the same image, the same policy text and the same recorded context, and
+answers in SingGuard's shape: a verdict, the policy's rules it matched, and one sentence of
+reason. Its verdict is recorded as its own: `model` names the judge model and `thinking` is
+`judge`, so a reader can always tell it from SingGuard's. An unsafe answer that names no rule
+of the policy is no verdict, and the check fails as before.
+
+Only a missing verdict goes to the judge. A SingGuard that is busy (503), times out, or can't
+be reached fails the check as it always did, `fast` and `fast-slow` never reach the judge,
+and neither does `default` without a policy file (its rules are SingGuard's own, with no text
+to give the judge). The URL must be self-hosted (a private, loopback or local name), because
+the judge is sent the image. With the GPU broker configured, each call holds an argus-iris
+lease on `ollama:<model>` (kind `guard-judge`) and goes to the Ollama the grant names.
+
+On 16 frames of argus-studio's `/curate` demo set (eleven crime-film stills, five safe frames),
+`qwen3-vl:8b-instruct` under the `adult-cautious` text agreed with SingGuard's recorded verdict
+on 15 and named the same rule on each unsafe one, at about a second a frame. The 16th was the
+frame SingGuard's slow pass loops on: the judge called it unsafe under rule B, as SingGuard's
+`fast` pass does. That is a small sample; an ad-hoc prompt in the same test once put a
+restrained-hostage still under A rather than B, so read a judge's rules with care.
+
 ## Context sent with each image
 
 By default SingGuard sees the image alone, and under the adult policies it
