@@ -11,6 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The bundled `nudenet` service is `ghcr.io/smk762/argus-retina-nudenet:0.4.0`, still pinned by the tag's OCI index digest. `/infer` is unchanged. `/health` also speaks argus-cortex's `ServiceHealth` and still answers `200` while the model loads.
 
+### Added
+
+- **A guard judge for frames SingGuard can't decide** ([ADR 0016](docs/adr/0016-let-a-local-judge-decide-when-singguard-gives-no-verdict.md),
+  docs/policy-check.md). SingGuard's `slow` reasoning can loop on a frame at a policy's edge until its token budget
+  runs out, and the server answers HTTP 500 or 502 for that frame on every run. With
+  `ARGUS_CURATOR_GUARD_JUDGE_URL` (else the suite-wide `ARGUS_GUARD_JUDGE_URL`) naming a self-hosted Ollama, a
+  `slow` or `cascade` check that ends that way is judged by a vision model there
+  (`ARGUS_CURATOR_GUARD_JUDGE_MODEL`, default `qwen3-vl:8b-instruct`) under the same policy text. The verdict is
+  recorded as the judge's: `model` is the judge model and `thinking` is `judge`. Every other failure (busy,
+  timed out, unreachable, refused) fails as before, and a URL that isn't self-hosted is refused, since the judge is
+  sent the image. With the GPU broker configured, each call leases `ollama:<model>` from argus-iris (new kind
+  `guard-judge` in `gpu-tenant.yaml`). Off unless set.
+
 ## [0.26.0] - 2026-12-09
 
 ### Security

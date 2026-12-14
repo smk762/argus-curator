@@ -65,6 +65,10 @@ services:
       # SingGuard policy check, off unless .env sets a URL (no server is bundled:
       # it runs a vision language model). Opt-out once set, like NudeNet.
       - ARGUS_CURATOR_SINGGUARD_URL=${ARGUS_CURATOR_SINGGUARD_URL-}
+      # Guard judge (docs/policy-check.md, ADR 0016): a self-hosted Ollama whose vision
+      # model judges a frame SingGuard's slow reasoning gave no verdict on. Off unless set.
+      - ARGUS_CURATOR_GUARD_JUDGE_URL=${ARGUS_CURATOR_GUARD_JUDGE_URL-}
+      - ARGUS_CURATOR_GUARD_JUDGE_MODEL=${ARGUS_CURATOR_GUARD_JUDGE_MODEL-}
       # Body pose on argus-puppet (e.g. http://<PUPPET_HOST>:8220), off unless .env sets
       # a URL. Opt-out once set, like NudeNet; a down puppet never fails a scan.
       - ARGUS_CURATOR_PUPPET_URL=${ARGUS_CURATOR_PUPPET_URL-}

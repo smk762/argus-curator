@@ -2,7 +2,8 @@
 # validated against cortex's gpu-tenant-schema.json by tests/test_gpu_tenant.py).
 #
 # Registered with the broker at startup when ARGUS_GPU_BROKER_URL is set; argus-cortex finds
-# it in the working directory or at /app/gpu-tenant.yaml, where the image has it. Each kind is a model curator runs in its own
+# it in the working directory or at /app/gpu-tenant.yaml, where the image has it. Each kind but guard-judge (a model on an
+# Ollama iris serves, leased as ollama:<model>) is a model curator runs in its own
 # process (runtime.gpu_lease passes the model as the kind). vram_mb is the load ask
 # plus one image's (or one speech window's) run ask from runtime.VRAM_MB, and model_mb the load ask: the
 # weights that stay loaded between leases.
@@ -54,4 +55,10 @@ kinds:
     description: SpeechBrain VoxLingua107 ECAPA-TDNN spoken language ID for speech scans, one clip's 3 windows of 6 s per pass.
     vram_mb: 912
     model_mb: 400
+    priority: batch
+  - kind: guard-judge
+    description: The guard judge, a vision model on Ollama that judges a frame SingGuard's reasoning gave no verdict on (guard_judge.py).
+    target: "ollama:qwen3-vl:8b-instruct"
+    vram_mb: 8000
+    model_mb: 6500
     priority: batch
