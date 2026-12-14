@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names, the held-out split, the caption host allow-list, report cells and the speech duplicate grouping and CER
   (`tests/test_properties.py`), and a model-based test of the scan store (`tests/test_scan_store_model.py`) (#302).
   CI runs a fixed set of examples; `HYPOTHESIS_PROFILE=deep` hunts.
+- `POST /scan/{scan_id}/select` rows carry `kept`, whether the row is in the selection, so a reader no longer
+  re-derives it from an empty `keep_reason`. `keep_reason` is unchanged: why the row was left out (#299).
 
 ### Fixed
 

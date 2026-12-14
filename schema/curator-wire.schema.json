@@ -5509,7 +5509,7 @@
       "type": "object"
     },
     "SelectRow": {
-      "description": "One image under a dry-run selection.\n\n``keep_reason`` is empty when the image is in the selection. A non-empty\nvalue is why ``decide_selection`` left it out \u2014 the same strings an export\nreport would write, without copying anything.",
+      "description": "One image under a dry-run selection.\n\n``kept`` says whether the image is in the selection; read it rather than\ntesting ``keep_reason`` (#299). ``keep_reason`` is why ``decide_selection``\nleft the image out \u2014 the same strings an export report would write, without\ncopying anything \u2014 and is empty for a kept image.",
       "properties": {
         "abs_path": {
           "title": "Abs Path",
@@ -5529,8 +5529,15 @@
         },
         "keep_reason": {
           "default": "",
+          "description": "Why the image was left out; empty when it is kept. Despite the name, never a reason for keeping it: read `kept` for whether it is in the selection.",
           "title": "Keep Reason",
           "type": "string"
+        },
+        "kept": {
+          "description": "Whether the image is in the selection: the one place that reads an empty ``keep_reason`` as kept.",
+          "readOnly": true,
+          "title": "Kept",
+          "type": "boolean"
         },
         "rank": {
           "anyOf": [
@@ -5597,7 +5604,8 @@
         "split",
         "speaker_id",
         "consent_distance",
-        "second_voice_distance"
+        "second_voice_distance",
+        "kept"
       ],
       "title": "SelectRow",
       "type": "object"

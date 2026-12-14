@@ -2294,16 +2294,21 @@ class ExportResult(BaseModel):
 class SelectRow(BaseModel):
     """One image under a dry-run selection.
 
-    ``keep_reason`` is empty when the image is in the selection. A non-empty
-    value is why ``decide_selection`` left it out — the same strings an export
-    report would write, without copying anything.
+    ``kept`` says whether the image is in the selection; read it rather than
+    testing ``keep_reason`` (#299). ``keep_reason`` is why ``decide_selection``
+    left the image out — the same strings an export report would write, without
+    copying anything — and is empty for a kept image.
     """
 
     model_config = RESPONSE_ONLY
 
     rel_path: str
     abs_path: str
-    keep_reason: str = ""
+    keep_reason: str = Field(
+        default="",
+        description="Why the image was left out; empty when it is kept. Despite the name, "
+        "never a reason for keeping it: read `kept` for whether it is in the selection.",
+    )
     # 1-based position among the kept images, best first (SelectRequest.rank);
     # None for an image left out.
     rank: int | None = None
@@ -2319,6 +2324,12 @@ class SelectRow(BaseModel):
     # farthest 1.5 s of speech to that voice, which a second voice raises;
     # None otherwise, or for a clip with no second-voice windows.
     second_voice_distance: float | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def kept(self) -> bool:
+        """Whether the image is in the selection: the one place that reads an empty ``keep_reason`` as kept."""
+        return self.keep_reason == ""
 
 
 class SelectRequest(BaseModel):
