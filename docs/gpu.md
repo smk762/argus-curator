@@ -14,7 +14,12 @@ up`. `CURATOR_GPU=0` alone builds the CPU image but keeps the reservation. The
 API is published on `127.0.0.1` unless `CURATOR_BIND` says otherwise
 (`0.0.0.0` for a UI or peer on another host). The image binds `0.0.0.0` inside the
 container, so every write route answers `503` until `.env` sets `ARGUS_CURATOR_API_TOKEN`,
-whatever `CURATOR_BIND` says ([API token](http-api.md#api-token)). Releases
+whatever `CURATOR_BIND` says ([API token](http-api.md#api-token)). Read routes
+(`GET /image`, `/thumb`, `/scans`, `/folders`, `/scan/{id}`, `/health`) need no
+token. Binding `CURATOR_BIND=0.0.0.0` therefore exposes the dataset's listings
+and image bytes to anyone who can reach the port; that is the [ADR 0014](adr/0014-require-a-service-token-for-write-routes-off-loopback.md)
+trade-off, and the `Host` check still refuses a DNS name that is not in
+`CURATOR_TRUSTED_HOSTS`. Releases
 publish both: `ghcr.io/smk762/argus-curator:<version>` (CPU) and
 `:<version>-gpu` / `:latest-gpu`. The GPU image installs `[gpu]`, with the CUDA
 13 and cuDNN 9 libraries as NVIDIA's pip wheels on the python-slim base, so the

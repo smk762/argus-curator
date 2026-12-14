@@ -52,7 +52,8 @@ dependencies = [
 server = [
     "fastapi>=0.110.1",
     "uvicorn>=0.27",
-    "python-multipart>=0.0.7",
+    # 0.0.18 fixes CVE-2024-53981 (multipart parsing DoS) on the upload routes.
+    "python-multipart>=0.0.18",
     "httpx>=0.27",
     # httpx verifies against certifi. 2026.10.19 drops emSign ECC Root CA - G3.
     "certifi>=2026.10.19",

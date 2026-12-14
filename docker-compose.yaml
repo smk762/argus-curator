@@ -126,12 +126,17 @@ services:
       # still works, but cortex warns: any local account could hold the lock.
       - ${ARGUS_GPU_LOCK_DIR:-/run/argus-gpu}:/run/argus-gpu
       # The suite file: what every Argus service on this host shares (the broker
-      # URL and token, the suite-wide detector URLs), read after the environment
-      # above (argus_cortex.settings). It is /etc/argus/suite.env, owned by root,
-      # group argus (gid 8120, group_add below), mode 640 (argus-cortex ADR-0009);
+      # URL and token, the suite-wide detector URLs, and other service tokens),
+      # read after the environment above (argus_cortex.settings). It is
+      # /etc/argus/suite.env, owned by root, group argus (gid 8120, group_add
+      # below), mode 640 (argus-cortex ADR-0009);
       # `python -m argus_cortex.settings --container` prints the host steps. The
       # directory is mounted, not the file, so a replaced file is seen and a host
-      # without /etc/argus still starts (Docker creates it empty).
+      # without /etc/argus still starts (Docker creates it empty). That follows
+      # ADR-0009 (a file mount would keep serving the old inode after a replace).
+      # Accepted risk: the container's uid can read every secret in that
+      # directory, not only curator's own line, and CURATOR_BIND can publish
+      # the process. Do not put unrelated credentials in /etc/argus.
       - /etc/argus:/etc/argus:ro
     # The argus group: the suite file's (mode 640) and the GPU lock directory's (2770).
     group_add:

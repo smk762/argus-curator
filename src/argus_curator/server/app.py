@@ -19,7 +19,10 @@ Every route that isn't a read (any method but GET, HEAD, OPTIONS) needs
 dependency (cortex ``server.api_token``, docs/adr/0014). With the variable
 unset those routes answer 503 unless ``create_app(open_without_token=True)``,
 which ``serve`` passes only when it binds loopback. Curator has no ``/admin``
-route, so nothing is exempt.
+route, so nothing is exempt. Reads stay open to whoever reaches the port, and
+every request, read or write, is refused unless its ``Host`` is an IP literal,
+``localhost``, or a name in ``CURATOR_TRUSTED_HOSTS``, so a DNS-rebound page
+cannot read the dataset either.
 
 ``POST /scan/folder`` (and its stream) with ``target_profile.modality`` ``speech``
 scans the folder's WAV/FLAC clips instead (#186): rows in ``clips``, no export yet.
@@ -30,15 +33,19 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import io
+import ipaddress
 import json
 import os
 import queue
+import re
+import socket
 import threading
 import uuid
 from collections.abc import AsyncIterator
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 try:
     # Inside the guard with fastapi: argus_cortex.server ships in argus-cortex 0.2.0+
@@ -51,7 +58,8 @@ try:
     from argus_cortex.server import WriteGuard, api_token, api_token_required, cross_site_refuse, env_flag
     from argus_cortex.service import install_health
     from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-    from fastapi.responses import FileResponse, Response, StreamingResponse
+    from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+    from starlette.datastructures import Headers
 except ImportError as exc:  # pragma: no cover
     raise ImportError("Server requires: pip install argus-curator[server]") from exc
 
@@ -400,11 +408,23 @@ def _write_new(dest: Path, data: bytes) -> None:
         raise
 
 
-def _count_images(directory: Path, cap: int = _COUNT_CAP) -> int:
-    """Recursive count of supported images under *directory* (capped)."""
+def _listed_dir(root: Path, entry: Path) -> bool:
+    """A real directory under *root*. Symlinks are not followed, and a path that resolves outside is not listed."""
+    if entry.name.startswith(".") or entry.is_symlink():
+        return False
+    try:
+        return bool(entry.is_dir()) and _is_within(root, entry)
+    except OSError:
+        return False
+
+
+def _count_images(directory: Path, root: Path, cap: int = _COUNT_CAP) -> int:
+    """Recursive count of supported images under *directory* (capped), never through a symlink or outside *root*."""
     n = 0
     try:
         for p in directory.rglob("*"):
+            if p.is_symlink() or not _is_within(root, p):
+                continue
             if p.suffix.lower() in SUPPORTED_EXTS and p.is_file():
                 n += 1
                 if n >= cap:
@@ -427,17 +447,18 @@ def _browse_folders(root: Path, rel: str) -> dict[str, Any]:
             sub_rel = str(Path(rel) / entry.name) if rel else entry.name
             # Everything touching the child inside the try: one unreadable child
             # (lost+found, a dead or stale mount) must not hide its siblings.
+            # A symlink is skipped before is_dir(), which would follow it out of root.
             try:
-                if entry.is_dir() and not entry.name.startswith("."):
+                if entry.is_symlink():
+                    continue
+                if _listed_dir(root, entry):
                     folders.append(
                         {
                             "name": entry.name,
                             "rel_path": sub_rel,
                             "abs_path": str(entry.resolve()),
-                            "image_count": _count_images(entry),
-                            "subfolder_count": sum(
-                                1 for c in entry.iterdir() if c.is_dir() and not c.name.startswith(".")
-                            ),
+                            "image_count": _count_images(entry, root),
+                            "subfolder_count": sum(1 for c in entry.iterdir() if _listed_dir(root, c)),
                         }
                     )
                 elif entry.is_file() and entry.suffix.lower() in SUPPORTED_EXTS:
@@ -584,6 +605,62 @@ def _faces_from_bytes(data: bytes, body: bool = False) -> dict[str, Any]:
 # argus_cortex.peers.peer_token_env("curator"), so one suite-file line reaches curator and its callers.
 API_TOKEN_ENV = "ARGUS_CURATOR_API_TOKEN"
 
+# Dotted numeric forms libc's inet_aton accepts (127.1, 0x7f.0.0.1, 0177.0.0.1) and ipaddress does not.
+_NUMERIC_HOST = re.compile(r"^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$", re.IGNORECASE)
+
+
+def _request_hostname(hostport: str) -> str | None:
+    """The host of a ``Host`` header (``h``, ``h:80``, ``[::1]:80``), lower-cased, or None when it does not parse."""
+    try:
+        name = urlsplit("//" + hostport).hostname
+    except ValueError:
+        return None
+    return name.lower().rstrip(".") if name else None
+
+
+def _host_rebind_proof(host: str) -> bool:
+    """True when *host* cannot be a DNS name an attacker rebound onto this server.
+
+    An IP literal, including the shorthand forms HTTP clients parse with ``inet_aton``, or ``localhost``,
+    can only be sent by a client that addressed the server that way. A DNS name is not proof.
+    """
+    if host == "localhost":
+        return True
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    if _NUMERIC_HOST.fullmatch(host) is None:
+        return False
+    try:
+        socket.inet_aton(host)
+    except OSError:
+        return False
+    return True
+
+
+class _HostGuard:
+    """Refuse every request whose Host is a DNS name this server has not been told it is reached by.
+
+    The write-guard only sees unsafe methods, so a rebinding page could otherwise GET images, scans and
+    the folder tree. IP literals and localhost need no entry; a UI on a DNS name lists it in
+    ``CURATOR_TRUSTED_HOSTS``, the same list as same-host writes.
+    """
+
+    def __init__(self, app: Any, trusted: set[str]) -> None:
+        self.app = app
+        self.trusted = trusted
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") == "http":
+            host = Headers(scope=scope).get("host")
+            name = _request_hostname(host) if host else None
+            if name is None or (name not in self.trusted and not _host_rebind_proof(name)):
+                await JSONResponse({"detail": "untrusted Host"}, status_code=403)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
 
 def create_app(
     cors: bool = False,
@@ -606,8 +683,9 @@ def create_app(
     rejected unless *allow_move* is enabled. ``POST /scan/{id}/delete`` takes
     any image in the scan only with *allow_delete* (``CURATOR_ALLOW_DELETE=1``
     or ``CURATOR_DEVMODE=1``); without it, only an under-18 exposed image.
-    *trusted_hosts* (``CURATOR_TRUSTED_HOSTS``) names the DNS names a same-host
-    browser write may come through; an IP literal or ``localhost`` needs none.
+    *trusted_hosts* (``CURATOR_TRUSTED_HOSTS``) names the DNS names a browser may
+    send as ``Host`` (reads and same-host writes). An IP literal or ``localhost``
+    needs none. Any other ``Host`` is refused, which is what stops DNS rebinding.
 
     Every route that isn't a read needs ``ARGUS_CURATOR_API_TOKEN`` as a bearer
     token. With it unset they answer 503 unless *open_without_token*, which
@@ -671,6 +749,9 @@ def create_app(
     if trusted_hosts is None:
         trusted_hosts = _env_list("CURATOR_TRUSTED_HOSTS")
     app.add_middleware(WriteGuard, refuse=cross_site_refuse(trusted_origins, trusted_hosts))
+    # Outside the write-guard (added later, so it runs first) and inside CORS: a rebound
+    # Host is a 403 on GET as well as POST, and a browser still receives the CORS headers.
+    app.add_middleware(_HostGuard, trusted={h.strip().lower().rstrip(".") for h in trusted_hosts if h.strip()})
 
     if cors or cors_origins or cors_allow_any:
         from fastapi.middleware.cors import CORSMiddleware

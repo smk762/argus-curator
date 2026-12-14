@@ -28,6 +28,12 @@ TLS reverse proxy in front of a server reached across a network. The check is ar
 app-wide dependency; why: [ADR 0014](adr/0014-require-a-service-token-for-write-routes-off-loopback.md), cortex
 [ADR-0012](https://github.com/smk762/argus-cortex/blob/dev/docs/adr/0012-services-bind-loopback-by-default-write-routes-need-a-service-token-off-loopback.md).
 
+`GET` routes (images, thumbnails, scan summaries, face and age data, the folder tree) need no token, including
+when `--host 0.0.0.0` publishes the port. That is deliberate ([ADR 0014](adr/0014-require-a-service-token-for-write-routes-off-loopback.md)):
+anyone who can reach the port can read the dataset. On a Docker deployment, or any bind that is not loopback,
+treat that as exposing the source root to the network. The same `Host` check below covers those reads, so a
+DNS-rebinding page cannot do it by pointing its own name at loopback.
+
 ## Roots, moves and deletes
 
 Request-supplied paths are treated as untrusted: scan folders resolve under
@@ -66,10 +72,15 @@ anonymous reads from anywhere but no cross-site writes; name an origin with
 
 Same-origin passes on its own only when the server is reached by an IP address
 or `localhost`. Under DNS rebinding a browser sends the attacker's DNS name as
-both `Origin` and `Host`, so a matching name proves nothing. A UI proxied onto
+both `Origin` and `Host`, so a matching name proves nothing. Every request,
+including `GET /image`, `/thumb`, `/scan/{id}`, `/scans` and `/folders`, is
+refused (403) unless `Host` is an IP literal (shorthand forms such as `127.1`
+included), `localhost`, or a name in `--trusted-host`. A UI proxied onto
 this server under a DNS name (`http://<LAN_HOST>:8101`) must list that name with
 `--trusted-host <LAN_HOST>` (`CURATOR_TRUSTED_HOSTS=<LAN_HOST>`, comma-separated,
-no port), or its writes get 403.
+no port), or its reads and its writes get 403. `--cors` does not authenticate
+anything: it allow-lists the localhost dev frontend for reads, and the
+write-guard still refuses a cross-site write.
 
 ## Routes
 
