@@ -1489,6 +1489,10 @@ def test_select_filters_without_writing_the_export_root(contained: tuple[TestCli
     tight_body = tight.json()
     assert tight_body["kept"] < loose_body["kept"]
     assert any(row["keep_reason"] == "below-score" for row in tight_body["rows"])
+    # kept (#299) is the selection flag readers use, and agrees with the count.
+    for body in (loose_body, tight_body):
+        assert all(row["kept"] == (row["keep_reason"] == "") for row in body["rows"])
+        assert sum(row["kept"] for row in body["rows"]) == body["kept"]
     assert all(row["abs_path"] for row in tight_body["rows"])
 
     assert sorted(p.name for p in exports.iterdir()) == before
