@@ -41,5 +41,6 @@ The records below were backfilled from `CLAUDE.md` and merged PRs (#257), and ac
 | [0013](0013-publish-the-api-on-loopback-and-take-the-gpu-by-override.md) | Publish the API on loopback unless `.env` opens it, and drop the GPU by a compose override | proposed | 2026-12-05 |
 | [0014](0014-require-a-service-token-for-write-routes-off-loopback.md) | Require `ARGUS_CURATOR_API_TOKEN` for every write route unless the server binds loopback | proposed | 2026-12-09 |
 | [0015](0015-read-puppets-wire-through-cortex-pose-wire.md) | Read argus-puppet's wire through argus-cortex's `pose_wire`, not a local parser | proposed | 2026-12-09 |
+| [0016](0016-let-a-local-judge-decide-when-singguard-gives-no-verdict.md) | Let a self-hosted judge model decide a frame SingGuard's reasoning gives no verdict on | proposed | 2026-12-14 |
 
 `0000-template.md` is cortex's template, not a decision; its link to ADR-0001 points at cortex's record.
