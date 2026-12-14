@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Property-based tests (Hypothesis, a dev dependency) for the selection and its under-18 rule, export destination
+  names, the held-out split, the caption host allow-list, report cells and the speech duplicate grouping and CER
+  (`tests/test_properties.py`), and a model-based test of the scan store (`tests/test_scan_store_model.py`) (#302).
+  CI runs a fixed set of examples; `HYPOTHESIS_PROFILE=deep` hunts.
+
+### Fixed
+
+- Export names: two files whose names differ only in case and Unicode normal form now always count as one
+  destination entry. A few names (a letter whose case folding leaves its combining marks in another order) were
+  compared before that order was normalised, so both kept their basename in a flattened export.
+- A `caption_url` with an explicit port `0` is checked as port 0, not as the scheme's default port.
 - **A guard judge for frames SingGuard can't decide** ([ADR 0016](docs/adr/0016-let-a-local-judge-decide-when-singguard-gives-no-verdict.md),
   docs/policy-check.md). SingGuard's `slow` reasoning can loop on a frame at a policy's edge until its token budget
   runs out, and the server answers HTTP 500 or 502 for that frame on every run. With
