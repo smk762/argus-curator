@@ -48,6 +48,8 @@ from argus_cortex.moderation.policies import POLICIES
 from argus_cortex.moderation.policies import policy_text as cortex_policy_text
 
 from argus_curator.guard_context import image_context, parse_kinds
+from argus_curator.guard_judge import GuardJudge, is_no_verdict
+from argus_curator.guard_judge import judge as configured_judge
 from argus_curator.models import GuardConfig, GuardPolicy, GuardResult, ImageResult
 from argus_curator.nsfw import is_exposed
 from argus_curator.remote import check_all, env_value, float_env, peer_base, peer_set, url_env_in_use
@@ -225,6 +227,11 @@ class FallbackClient:
     ``fast``. A 400 that ``fast`` also gets (a bad image, a refused policy) is
     raised as it came, and the mode is kept. A verdict judged in the fallback says
     ``thinking: "fast"``, so a scan records the mode that actually judged it.
+
+    With a *judge* (:mod:`guard_judge`), an extended mode whose reasoning ends without
+    a verdict (HTTP 500 or 502) is judged by it instead, under the same policy text; its
+    verdict says ``thinking: "judge"`` and names the judge model. Any other failure is
+    raised as before, and a policy with no text (SingGuard's own rules) never goes to it.
     """
 
     def __init__(
@@ -234,8 +241,11 @@ class FallbackClient:
         mode: str,
         policy_text: str | None,
         on_fall_back: Callable[[], None] | None = None,
+        judge: GuardJudge | None = None,
     ) -> None:
         self.on_fall_back = on_fall_back
+        self.policy_text = policy_text
+        self.judge = judge if mode in EXTENDED_MODES and policy_text else None
         self.primary = SingGuardClient(url, timeout=timeout, thinking=mode, policy=policy_text)
         self.fallback = (
             SingGuardClient(url, timeout=timeout, thinking=FALLBACK_THINKING, policy=policy_text)
@@ -255,6 +265,8 @@ class FallbackClient:
         try:
             return self.primary.check(data, text=text)
         except GuardCheckFailed as exc:
+            if self.judge is not None and is_no_verdict(exc):
+                return self._judged(data, text, exc)
             if self.fallback is None or "HTTP 400" not in str(exc):
                 raise
             try:
@@ -268,6 +280,17 @@ class FallbackClient:
                     if self.on_fall_back is not None:
                         self.on_fall_back()
             return result
+
+    def _judged(self, data: bytes, text: str, exc: GuardCheckFailed) -> GuardResult:
+        """The judge's verdict where SingGuard's reasoning gave none; *exc* is raised if the judge gives none either."""
+        assert self.judge is not None and self.policy_text is not None
+        try:
+            result = self.judge.check(data, self.policy_text, text)
+        except GuardCheckFailed as judge_exc:
+            logger.warning("guard_judge_failed", mode=self.primary.thinking, reason=str(judge_exc))
+            raise exc from None
+        logger.warning("guard_judged", mode=self.primary.thinking, model=self.judge.model, singguard=str(exc))
+        return result
 
     def _fallback_check(self, data: bytes, text: str) -> GuardResult:
         result = self.fallback.check(data, text=text)  # type: ignore[union-attr]
@@ -287,7 +310,9 @@ def client(
     if url is None:
         return None
     _recorded, text = policy(name)
-    return FallbackClient(url, float_env(TIMEOUT_ENV, DEFAULT_TIMEOUT), mode or default_thinking(), text, on_fall_back)
+    return FallbackClient(
+        url, float_env(TIMEOUT_ENV, DEFAULT_TIMEOUT), mode or default_thinking(), text, on_fall_back, configured_judge()
+    )
 
 
 def force_slow(result: ImageResult, mode: str) -> bool:

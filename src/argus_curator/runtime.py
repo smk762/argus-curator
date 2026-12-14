@@ -219,6 +219,10 @@ VRAM_MB: dict[str, dict[str, int]] = {
     # passes of one clip's 3 windows of 6 s (3090, 1 GB arena cap). 7 ms a
     # clip on the GPU against 700 ms on CPU, so unlike Silero it leases.
     "language": {"load": 400, "run": 512},
+    # The guard judge (guard_judge.py): a vision model on Ollama, not in-process. Its
+    # lease asks iris for the footprint argus-lens's verify kind uses for the same
+    # default model, qwen3-vl:8b-instruct: 6,500 MB loaded, 8,000 MB while it runs.
+    "guard-judge": {"load": 6500, "run": 1500},
 }
 
 # What gpu_lease raises when no GPU slot was granted: not a bad image, so a
