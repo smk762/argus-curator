@@ -5,10 +5,25 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import fastapi.testclient as _fastapi_testclient
 import numpy as np
 import pytest
 from hypothesis import settings as _hyp
 from PIL import Image, ImageFilter
+
+# The server refuses a DNS Host (DNS rebinding). Starlette's default Host is
+# "testserver", which would 403 every request. Tests that need a DNS name pass
+# base_url themselves.
+_TestClient = _fastapi_testclient.TestClient
+
+
+class _LoopbackTestClient(_TestClient):
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        kwargs.setdefault("base_url", "http://127.0.0.1")
+        super().__init__(*args, **kwargs)
+
+
+_fastapi_testclient.TestClient = _LoopbackTestClient  # type: ignore[misc]
 
 # Property tests (hypothesis): CI runs a fixed set of examples, so a red run is the same run on a re-try and a
 # green one doesn't hide a flake behind luck; a local run explores new ones. HYPOTHESIS_PROFILE=deep hunts

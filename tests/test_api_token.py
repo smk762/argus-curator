@@ -21,6 +21,7 @@ from argus_curator import bodypose, export
 pytest.importorskip("fastapi")
 from fastapi.routing import APIRoute  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from starlette.routing import Mount, Route, WebSocketRoute  # noqa: E402
 
 from argus_curator.server import create_app  # noqa: E402
 from argus_curator.server.app import API_TOKEN_ENV  # noqa: E402
@@ -33,18 +34,30 @@ def _app(tmp_path: Path, **kwargs: object):
 
 
 def _write_routes(app) -> list[tuple[str, str]]:
-    """Every (method, path) the app serves that isn't a read, path parameters filled with a made-up id."""
+    """Every (method, path) the app serves that isn't a read, path parameters filled with a made-up id.
+
+    Plain ``Route`` objects count (``/health`` is one). A mount, a websocket, or any other route that has a
+    path and is not one of those is a failure: skipping it would hide a write endpoint from the token checks.
+    """
     out = []
     for route in app.routes:
-        if not isinstance(route, APIRoute):
+        path = getattr(route, "path", None)
+        if isinstance(route, Mount):
+            raise AssertionError(f"mounted app {path} is not classified as a read or a write")
+        if isinstance(route, WebSocketRoute):
+            raise AssertionError(f"websocket route {path} is not classified as a read or a write")
+        if isinstance(route, (APIRoute, Route)):
+            filled = re.sub(r"\{[^}]+\}", "no-such-id", route.path)
+            out += [(method, filled) for method in sorted(route.methods - READ_METHODS)]
             continue
-        path = re.sub(r"\{[^}]+\}", "no-such-id", route.path)
-        out += [(method, path) for method in sorted(route.methods - READ_METHODS)]
+        if path:
+            raise AssertionError(f"unclassified route {type(route).__name__} {path}")
     return out
 
 
 def test_the_app_has_the_write_routes_the_adr_names(tmp_path: Path) -> None:
-    routes = _write_routes(_app(tmp_path))
+    app = _app(tmp_path)
+    routes = _write_routes(app)
     for expected in [
         ("POST", "/scan/folder"),
         ("POST", "/scan/no-such-id/delete"),
@@ -55,6 +68,15 @@ def test_the_app_has_the_write_routes_the_adr_names(tmp_path: Path) -> None:
         ("POST", "/scans/purge"),
     ]:
         assert expected in routes
+    # The filled paths above match _write_routes. The registered templates are these.
+    templates = {
+        (method, route.path)
+        for route in app.routes
+        if isinstance(route, (APIRoute, Route))
+        for method in route.methods - READ_METHODS
+    }
+    assert ("POST", "/scan/{scan_id}/delete") in templates
+    assert ("DELETE", "/scan/{scan_id}") in templates
 
 
 def test_every_write_route_is_closed_without_a_token_off_loopback(tmp_path: Path) -> None:
@@ -224,3 +246,11 @@ def test_the_puppet_client_sends_puppets_token(monkeypatch: pytest.MonkeyPatch) 
     bodypose.PuppetClient("http://127.0.0.1:8220", 5).stats(b"{}")
     assert sent[0]["Authorization"] == "Bearer made-up-puppet-token"
     assert sent[0]["X-Argus-Priority"] == bodypose.PRIORITY
+
+
+def test_the_server_extra_rejects_python_multipart_before_the_upload_fix() -> None:
+    """CVE-2024-53981 is fixed in 0.0.18. A lower floor on the upload extra would resolve a vulnerable parser."""
+    text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    match = re.search(r'"python-multipart>=([0-9]+)\.([0-9]+)\.([0-9]+)"', text)
+    assert match is not None
+    assert tuple(int(part) for part in match.groups()) >= (0, 0, 18)

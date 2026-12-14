@@ -96,6 +96,28 @@ def test_folders_browse(dataset: Path, tmp_path: Path) -> None:
     assert client.get("/folders", params={"path": "../../etc"}).status_code == 400
 
 
+def test_folders_does_not_follow_a_symlink_out_of_the_root(tmp_path: Path) -> None:
+    """A linked directory is not listed, and its real path and children are not disclosed."""
+    root = tmp_path / "root"
+    outside = tmp_path / "outside"
+    (root / "keep").mkdir(parents=True)
+    outside.mkdir()
+    (outside / "nested").mkdir()
+    (outside / "secret.jpg").write_bytes(b"secret")
+    (root / "link").symlink_to(outside, target_is_directory=True)
+    (root / "keep" / "out").symlink_to(outside, target_is_directory=True)
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(root)))
+    listed = client.get("/folders")
+    assert listed.status_code == 200
+    names = {f["name"] for f in listed.json()["folders"]}
+    assert names == {"keep"}
+    assert str(outside.resolve()) not in listed.text
+    sub = client.get("/folders", params={"path": "keep"})
+    assert sub.status_code == 200
+    assert sub.json()["folders"] == []
+    assert "secret.jpg" not in sub.text and str(outside.resolve()) not in sub.text
+
+
 def test_one_unreadable_folder_does_not_hide_its_siblings(
     dataset: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1296,12 +1318,35 @@ def test_upload_from_allowlisted_origin_works(tmp_path: Path) -> None:
     assert (root / "uploads" / "evil.png").is_file()
 
 
-def test_upload_from_same_origin_by_dns_name_needs_a_trusted_host(upload_setup: tuple[TestClient, Path]) -> None:
+def test_upload_from_same_origin_by_dns_name_needs_a_trusted_host(tmp_path: Path) -> None:
     """Under DNS rebinding the attacker's name is both Origin and Host, so a bare name match is not enough."""
-    client, root = upload_setup
-    resp = _upload(client, headers={"Origin": "http://testserver"})
+    root = tmp_path / "mount"
+    root.mkdir()
+    app = create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(root))
+    client = TestClient(app, base_url="http://rebind.example")
+    resp = _upload(client, headers={"Origin": "http://rebind.example"})
     assert resp.status_code == 403  # type: ignore[attr-defined]
+    assert "untrusted Host" in resp.json()["detail"]  # type: ignore[attr-defined]
     assert not (root / "uploads" / "evil.png").exists()
+
+
+def test_a_rebound_host_cannot_read_scans_images_or_folders(dataset: Path, tmp_path: Path) -> None:
+    """GET is not exempt from the Host check: a rebound name must not read the dataset."""
+    app = create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(dataset))
+    rebound = TestClient(app, base_url="http://rebind.example")
+    for path in ("/health", "/folders", "/scans", "/image"):
+        resp = rebound.get(path, params={"path": "personA/s1/img.png"} if path == "/image" else None)
+        assert resp.status_code == 403, path
+        assert resp.json()["detail"] == "untrusted Host"
+    assert TestClient(app).get("/health").status_code == 200
+    assert TestClient(app, base_url="http://127.1").get("/folders").status_code == 200
+    named = create_app(
+        open_without_token=True,
+        cache_dir=str(tmp_path / "cache"),
+        source_root=str(dataset),
+        trusted_hosts=["rebind.example"],
+    )
+    assert TestClient(named, base_url="http://rebind.example").get("/health").status_code == 200
 
 
 def test_upload_from_a_trusted_host_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1309,7 +1354,10 @@ def test_upload_from_a_trusted_host_works(tmp_path: Path, monkeypatch: pytest.Mo
     root = tmp_path / "mount"
     root.mkdir()
     monkeypatch.setenv("CURATOR_TRUSTED_HOSTS", "morpheus, testserver")
-    client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(root)))
+    client = TestClient(
+        create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(root)),
+        base_url="http://testserver",
+    )
     resp = _upload(client, headers={"Origin": "http://testserver"})
     assert resp.status_code == 200  # type: ignore[attr-defined]
     assert (root / "uploads" / "evil.png").is_file()
@@ -1435,7 +1483,9 @@ def test_allow_move_env_parsing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     assert client.get("/health").json()["allow_move"] is expected
 
 
-def test_allow_move_env_defaults_off_when_unset(tmp_path: Path) -> None:
+def test_allow_move_env_defaults_off_when_unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """create_app reads CURATOR_ALLOW_MOVE (env_flag). The test clears it, so a shell that set it cannot flip the result."""
+    monkeypatch.delenv("CURATOR_ALLOW_MOVE", raising=False)
     client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache")))
     assert client.get("/health").json()["allow_move"] is False
 
@@ -2092,7 +2142,7 @@ async def test_faces_burst_does_not_queue_past_a_free_slot(tmp_path: Path, monke
     app = create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"))
     transport = httpx.ASGITransport(app=app)
     png = _png_bytes()
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as ac:
         try:
             holder = asyncio.create_task(ac.post("/faces", content=png))
             assert await asyncio.to_thread(first_entered.wait, 5)

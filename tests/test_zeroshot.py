@@ -247,11 +247,15 @@ def test_a_speech_scan_refuses_zero_shot_scores() -> None:
 
 
 def test_scan_route_refuses_zero_shot_without_embeddings(dataset: Path, tmp_path: Path) -> None:
+    """personA exists, so a 422 is the embeddings refusal and not an empty-folder or missing-path error."""
     client = TestClient(
         create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(dataset))
     )
-    resp = client.post("/scan/folder", json={"folder": "", "config": {"profile_fit": True}})
-    assert resp.status_code == 422 and "embeddings" in resp.text
+    resp = client.post("/scan/folder", json={"folder": "personA", "config": {"profile_fit": True}})
+    assert resp.status_code == 422
+    (err,) = resp.json()["detail"]
+    assert err["loc"] == ["body"]
+    assert err["msg"] == "Value error, config.profile_fit needs the scan's embeddings: turn embeddings on"
 
 
 @pytest.mark.parametrize("flag", ["--profile-fit", "--junk-check", "--drop-junk"])

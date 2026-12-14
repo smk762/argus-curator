@@ -128,7 +128,21 @@ def client(dataset: Path, tmp_path: Path) -> TestClient:
     return TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(dataset)))
 
 
-def test_a_required_check_with_no_url_anywhere_is_still_refused(client: TestClient) -> None:
+def test_a_required_check_with_no_url_anywhere_is_still_refused(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No URL in the environment or the suite file. The suite-wide names are the fallback for curator's own."""
+    for name in (
+        "ARGUS_CURATOR_NUDENET_URL",
+        "ARGUS_CURATOR_SINGGUARD_URL",
+        "ARGUS_CURATOR_PUPPET_URL",
+        "ARGUS_CURATOR_WATERMARK_URL",
+        "ARGUS_NUDENET_URL",
+        "ARGUS_SINGGUARD_URL",
+        "ARGUS_PUPPET_URL",
+        "ARGUS_WATERMARK_URL",
+    ):
+        monkeypatch.delenv(name, raising=False)
     quiet = {"folder": "", "faces": {"enabled": False}}
     for body, wanted in (
         ({"nsfw": {"enabled": True}}, "ARGUS_CURATOR_NUDENET_URL is not set"),

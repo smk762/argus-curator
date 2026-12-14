@@ -353,7 +353,9 @@ def test_a_named_selection_never_exports_a_hard_excluded_row(
         want = {r.rel_path for r in results if r.rel_path in wanted and _hard_reason(r, mode) is None}
         assert set(result.selected_rel_paths) == want
         assert set(result.exported_paths) == want
-        written = {p.name for p in (Path(tmp) / "out").rglob("*") if p.is_file() and p.suffix == ".jpg"}
+        out = Path(tmp) / "out"
+        # exported_paths values are paths relative to the dest, for every transferred file, not basenames of JPEGs.
+        written = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()} if out.is_dir() else set()
         assert written == set(result.exported_paths.values())
 
 

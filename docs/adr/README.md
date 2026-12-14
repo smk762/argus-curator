@@ -44,3 +44,9 @@ The records below were backfilled from `CLAUDE.md` and merged PRs (#257), and ac
 | [0016](0016-let-a-local-judge-decide-when-singguard-gives-no-verdict.md) | Let a self-hosted judge model decide a frame SingGuard's reasoning gives no verdict on | proposed | 2026-12-14 |
 
 `0000-template.md` is cortex's template, not a decision; its link to ADR-0001 points at cortex's record.
+
+ADR-0013 and ADR-0014 stay `proposed` until a person accepts them. The write-route token check ADR-0014 records
+is already what `create_app` does, and `tests/test_api_token.py` holds it: off loopback, every write answers 503
+until `ARGUS_CURATOR_API_TOKEN` is set. Publishing the API off loopback without that token is closed. Reads stay
+open to whoever can reach the port, which ADR-0014 states, and a `Host` that is not an IP literal, `localhost`,
+or `CURATOR_TRUSTED_HOSTS` is refused on those reads too.
