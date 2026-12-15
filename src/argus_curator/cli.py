@@ -1559,8 +1559,8 @@ def serve(
     trusted_host: list[str] = Option(
         [],
         "--trusted-host",
-        help="DNS name this server is reached by, whose same-host writes are allowed (repeatable; or "
-        "CURATOR_TRUSTED_HOSTS). IP literals and localhost need none.",
+        help="DNS name this server is reached by, whose requests are allowed (repeatable; or "
+        "CURATOR_TRUSTED_HOSTS). IP literals and localhost need none. Any other Host is refused.",
     ),
     source_root: str | None = Option(
         None, "--source-root", help="Root that scan/thumb/upload paths resolve under (ARGUS_CURATOR_SCAN_ROOT)"

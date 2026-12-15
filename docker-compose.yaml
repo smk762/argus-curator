@@ -65,6 +65,10 @@ services:
       # SingGuard policy check, off unless .env sets a URL (no server is bundled:
       # it runs a vision language model). Opt-out once set, like NudeNet.
       - ARGUS_CURATOR_SINGGUARD_URL=${ARGUS_CURATOR_SINGGUARD_URL-}
+      # Guard judge (docs/policy-check.md, ADR 0016): a self-hosted Ollama whose vision
+      # model judges a frame SingGuard's slow reasoning gave no verdict on. Off unless set.
+      - ARGUS_CURATOR_GUARD_JUDGE_URL=${ARGUS_CURATOR_GUARD_JUDGE_URL-}
+      - ARGUS_CURATOR_GUARD_JUDGE_MODEL=${ARGUS_CURATOR_GUARD_JUDGE_MODEL-}
       # Body pose on argus-puppet (e.g. http://<PUPPET_HOST>:8220), off unless .env sets
       # a URL. Opt-out once set, like NudeNet; a down puppet never fails a scan.
       - ARGUS_CURATOR_PUPPET_URL=${ARGUS_CURATOR_PUPPET_URL-}
@@ -122,12 +126,17 @@ services:
       # still works, but cortex warns: any local account could hold the lock.
       - ${ARGUS_GPU_LOCK_DIR:-/run/argus-gpu}:/run/argus-gpu
       # The suite file: what every Argus service on this host shares (the broker
-      # URL and token, the suite-wide detector URLs), read after the environment
-      # above (argus_cortex.settings). It is /etc/argus/suite.env, owned by root,
-      # group argus (gid 8120, group_add below), mode 640 (argus-cortex ADR-0009);
+      # URL and token, the suite-wide detector URLs, and other service tokens),
+      # read after the environment above (argus_cortex.settings). It is
+      # /etc/argus/suite.env, owned by root, group argus (gid 8120, group_add
+      # below), mode 640 (argus-cortex ADR-0009);
       # `python -m argus_cortex.settings --container` prints the host steps. The
       # directory is mounted, not the file, so a replaced file is seen and a host
-      # without /etc/argus still starts (Docker creates it empty).
+      # without /etc/argus still starts (Docker creates it empty). That follows
+      # ADR-0009 (a file mount would keep serving the old inode after a replace).
+      # Accepted risk: the container's uid can read every secret in that
+      # directory, not only curator's own line, and CURATOR_BIND can publish
+      # the process. Do not put unrelated credentials in /etc/argus.
       - /etc/argus:/etc/argus:ro
     # The argus group: the suite file's (mode 640) and the GPU lock directory's (2770).
     group_add:
@@ -147,7 +156,7 @@ services:
   # no port is published. /infer answers 503 until the model loads (/health says
   # "loading"); the image's HEALTHCHECK waits for it.
   nudenet:
-    image: ghcr.io/smk762/argus-retina-nudenet:0.1.0@sha256:cbdc2d47171bf08f521981e0a962532ee2a25c4773f423e7eab2d36838f1adef
+    image: ghcr.io/smk762/argus-retina-nudenet:0.4.0@sha256:01d1c6983ecd9dc4065ac628173b20e57cd4a4a365793a9d009579e3b933eb9e
     # argus-retina's discovery labels, as its own compose file sets them. With no
     # published port, the suite directory lists it but builds no URL for it.
     labels:

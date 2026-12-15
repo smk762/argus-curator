@@ -611,7 +611,8 @@ def caption_url_problem(caption_url: str) -> str | None:
         return "caption_url is not a valid URL"
     if parts.scheme not in ("http", "https") or not host:
         return "caption_url must be an http(s) URL"
-    port = port or (443 if parts.scheme == "https" else 80)
+    if port is None:  # an explicit :0 is port 0, not the scheme's default
+        port = 443 if parts.scheme == "https" else 80
     for entry in (e.lower() for e in allowed):
         if entry.startswith("["):  # [::1] or [::1]:8100
             name, _, rest = entry[1:].partition("]")

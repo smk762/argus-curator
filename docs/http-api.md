@@ -28,6 +28,12 @@ TLS reverse proxy in front of a server reached across a network. The check is ar
 app-wide dependency; why: [ADR 0014](adr/0014-require-a-service-token-for-write-routes-off-loopback.md), cortex
 [ADR-0012](https://github.com/smk762/argus-cortex/blob/dev/docs/adr/0012-services-bind-loopback-by-default-write-routes-need-a-service-token-off-loopback.md).
 
+`GET` routes (images, thumbnails, scan summaries, face and age data, the folder tree) need no token, including
+when `--host 0.0.0.0` publishes the port. That is deliberate ([ADR 0014](adr/0014-require-a-service-token-for-write-routes-off-loopback.md)):
+anyone who can reach the port can read the dataset. On a Docker deployment, or any bind that is not loopback,
+treat that as exposing the source root to the network. The same `Host` check below covers those reads, so a
+DNS-rebinding page cannot do it by pointing its own name at loopback.
+
 ## Roots, moves and deletes
 
 Request-supplied paths are treated as untrusted: scan folders resolve under
@@ -66,10 +72,15 @@ anonymous reads from anywhere but no cross-site writes; name an origin with
 
 Same-origin passes on its own only when the server is reached by an IP address
 or `localhost`. Under DNS rebinding a browser sends the attacker's DNS name as
-both `Origin` and `Host`, so a matching name proves nothing. A UI proxied onto
+both `Origin` and `Host`, so a matching name proves nothing. Every request,
+including `GET /image`, `/thumb`, `/scan/{id}`, `/scans` and `/folders`, is
+refused (403) unless `Host` is an IP literal (shorthand forms such as `127.1`
+included), `localhost`, or a name in `--trusted-host`. A UI proxied onto
 this server under a DNS name (`http://<LAN_HOST>:8101`) must list that name with
 `--trusted-host <LAN_HOST>` (`CURATOR_TRUSTED_HOSTS=<LAN_HOST>`, comma-separated,
-no port), or its writes get 403.
+no port), or its reads and its writes get 403. `--cors` does not authenticate
+anything: it allow-lists the localhost dev frontend for reads, and the
+write-guard still refuses a cross-site write.
 
 ## Routes
 
@@ -84,7 +95,7 @@ no port), or its writes get 403.
 | `GET  /scan/{scan_id}` | Cached summary, paginated via `?offset=&limit=` |
 | `GET  /thumb?path=<rel>&scan_id=<id>` | `image/webp` thumbnail from the mount, of the cropped frame when that scan cropped it |
 | `GET  /image?path=<rel>&scan_id=<id>` | Original image bytes, same containment as `/thumb` |
-| `POST /scan/{scan_id}/select` | Dry-run of the export filter, cap, ranking and split → `{total, kept, rank, train, held_out, rows: [{rel_path, abs_path, keep_reason, rank, split}]}`, kept rows first and best first. Writes nothing. See [Ranking, max_keep and splits](#ranking-max_keep-and-splits). A speech scan's rows carry `speaker_id` (and `consent_distance` under `speech.consent_record`, [consented voice binding](speech.md#consented-voice-binding)), and `speech` the hours kept ([Speech scans](speech.md#select-and-export)) |
+| `POST /scan/{scan_id}/select` | Dry-run of the export filter, cap, ranking and split → `{total, kept, rank, train, held_out, rows: [{rel_path, abs_path, kept, keep_reason, rank, split}]}`, kept rows first and best first. Read `kept` for whether a row is in the selection; `keep_reason` is why it was left out, empty when kept. Writes nothing. See [Ranking, max_keep and splits](#ranking-max_keep-and-splits). A speech scan's rows carry `speaker_id` (and `consent_distance` under `speech.consent_record`, [consented voice binding](speech.md#consented-voice-binding)), and `speech` the hours kept ([Speech scans](speech.md#select-and-export)) |
 | `POST /scan/{scan_id}/delete` | Delete source files in the scan (`rel_path` or `rel_paths`, all or nothing: a path not in the scan is a 404, a running scan a 409) and drop their rows → `{rel_paths, total}`. Any image needs `--allow-delete` / `CURATOR_ALLOW_DELETE=1` / `CURATOR_DEVMODE=1` (else 403 unless under-18 exposed); `/health` reports `delete_any` |
 | `POST /upload` | Multipart image upload (`files` + `folder`) into a folder under the source root. Each file is capped at `CURATOR_MAX_UPLOAD_MB` (default 50); a larger one is a 413 and nothing is saved |
 | `POST /export` | Structure-preserving transfer + manifest → `ExportResult`. A speech scan exports its clips, a `.txt` transcript beside each and `speech_manifest.jsonl` (`modality: speech`; needs `speech.corpus` and `speech.license`, or `speech.consent_record`) |

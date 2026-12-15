@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-14
+
+### Changed
+
+- The bundled `nudenet` service is `ghcr.io/smk762/argus-retina-nudenet:0.4.0`, still pinned by the tag's OCI index digest. `/infer` is unchanged. `/health` also speaks argus-cortex's `ServiceHealth` and still answers `200` while the model loads.
+
+### Added
+
+- Property-based tests (Hypothesis, a dev dependency) for the selection and its under-18 rule, export destination
+  names, the held-out split, the caption host allow-list, report cells and the speech duplicate grouping and CER
+  (`tests/test_properties.py`), and a model-based test of the scan store (`tests/test_scan_store_model.py`) (#302).
+  CI runs a fixed set of examples; `HYPOTHESIS_PROFILE=deep` hunts.
+- `POST /scan/{scan_id}/select` rows carry `kept`, whether the row is in the selection, so a reader no longer
+  re-derives it from an empty `keep_reason`. `keep_reason` is unchanged: why the row was left out (#299).
+- **A guard judge for frames SingGuard can't decide** ([ADR 0016](docs/adr/0016-let-a-local-judge-decide-when-singguard-gives-no-verdict.md),
+  docs/policy-check.md). SingGuard's `slow` reasoning can loop on a frame at a policy's edge until its token budget
+  runs out, and the server answers HTTP 500 or 502 for that frame on every run. With
+  `ARGUS_CURATOR_GUARD_JUDGE_URL` (else the suite-wide `ARGUS_GUARD_JUDGE_URL`) naming a self-hosted Ollama, a
+  `slow` or `cascade` check that ends that way is judged by a vision model there
+  (`ARGUS_CURATOR_GUARD_JUDGE_MODEL`, default `qwen3-vl:8b-instruct`) under the same policy text. The verdict is
+  recorded as the judge's: `model` is the judge model and `thinking` is `judge`. Every other failure (busy,
+  timed out, unreachable, refused) fails as before, and a URL that isn't self-hosted is refused, since the judge is
+  sent the image. With the GPU broker configured, each call leases `ollama:<model>` from argus-iris (new kind
+  `guard-judge` in `gpu-tenant.yaml`). Off unless set.
+
+### Fixed
+
+- Export names: two files whose names differ only in case and Unicode normal form now always count as one
+  destination entry. A few names (a letter whose case folding leaves its combining marks in another order) were
+  compared before that order was normalised, so both kept their basename in a flattened export.
+- A `caption_url` with an explicit port `0` is checked as port 0, not as the scheme's default port.
+
 ## [0.26.0] - 2026-12-09
 
 ### Security
@@ -1888,7 +1920,8 @@ Initial release — the curation stage of the Argus suite
   pagination and export-by-id.
 - Docker image (GHCR) and `docker compose` deployment.
 
-[Unreleased]: https://github.com/smk762/argus-curator/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-curator/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/smk762/argus-curator/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/smk762/argus-curator/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/smk762/argus-curator/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/smk762/argus-curator/compare/v0.23.0...v0.24.0
