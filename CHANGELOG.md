@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.27.0] - 2026-12-14
 
+### Security
+
+- **Breaking, for operators: a request whose `Host` is a DNS name is refused unless that name is trusted**, on every
+  route, reads included (#310). It answers `403` `untrusted Host` unless the `Host` is an IP literal, `localhost`,
+  or a name in `--trusted-host` (`CURATOR_TRUSTED_HOSTS`, comma-separated, no port), so a DNS-rebound page can no
+  longer read scans, images or the folder tree from a loopback server. **A caller that reaches curator by name must
+  have that name listed**: a compose service (argus-cull's default `http://argus-curator:8101` needs
+  `CURATOR_TRUSTED_HOSTS=argus-curator`), a host name such as `morpheus`, or the name a reverse proxy forwards as
+  `Host`. Callers that use an IP address or `localhost` are unaffected.
+- `GET /folders` no longer follows a symlink out of the source root.
+- The guard judge's self-hosted check reads shorthand IPv4 (`127.1`, `10.1`, `0x7f.0.0.1`) as the address it is,
+  and the recorded context it is sent sits in the prompt fenced as data, so it can't steer the verdict.
+- The server extra requires `python-multipart>=0.0.18` (CVE-2024-53981, a multipart parsing DoS on the upload
+  routes).
+- `docker-compose.yaml` documents the accepted risk of mounting `/etc/argus`: the container can read every secret
+  in that directory, so keep unrelated credentials out of it.
+
 ### Changed
 
 - The bundled `nudenet` service is `ghcr.io/smk762/argus-retina-nudenet:0.4.0`, still pinned by the tag's OCI index digest. `/infer` is unchanged. `/health` also speaks argus-cortex's `ServiceHealth` and still answers `200` while the model loads.
