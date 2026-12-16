@@ -1474,13 +1474,19 @@ def test_wildcard_does_not_revoke_writes_from_a_named_origin(tmp_path: Path) -> 
         ("0", False),
         ("false", False),
         ("", False),
-        ("enabled", False),  # unrecognised -> off, with a warning
     ],
 )
 def test_allow_move_env_parsing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str, expected: bool) -> None:
     monkeypatch.setenv("CURATOR_ALLOW_MOVE", value)
     client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache")))
     assert client.get("/health").json()["allow_move"] is expected
+
+
+def test_a_mistyped_allow_move_refuses_to_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A set but unrecognised value stops the server, naming the variable (argus-cortex 0.21's env_flag)."""
+    monkeypatch.setenv("CURATOR_ALLOW_MOVE", "enabled")
+    with pytest.raises(ValueError, match="CURATOR_ALLOW_MOVE"):
+        create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"))
 
 
 def test_allow_move_env_defaults_off_when_unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

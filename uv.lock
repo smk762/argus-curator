@@ -41,14 +41,14 @@ wheels = [
 
 [[package]]
 name = "argus-cortex"
-version = "0.20.0"
+version = "0.22.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/36/fb/e5aa899ab1245373d2e8d47590774126f7ec67b3f4555a74de4958b590c9/argus_cortex-0.20.0.tar.gz", hash = "sha256:6168e13946567f39f87894ddf0c5b9ba23fdf125a9d0539b29150bb645cb0a08", size = 556723, upload-time = "2026-12-09T09:19:55.256Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/62/74/02332ccfc985e208c75fd5302a7abc42808f2c265e2e7ec38ef426519611/argus_cortex-0.22.0.tar.gz", hash = "sha256:3173aa450811ed32c8bd24992126879a9fcf3415751a8eb1d43e9cfbfea4c0a4", size = 584496, upload-time = "2026-12-14T02:49:30.706Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7f/0a/a80ed8d0e45b8f5766c1dcd613d86e5cc78c5e898fea819e0cc9eef8d748/argus_cortex-0.20.0-py3-none-any.whl", hash = "sha256:525a9e134ee6cc57b0317ccdbf93327ed333c8bc1e22ee56f96cb7d5d428fe09", size = 220805, upload-time = "2026-12-09T09:19:53.789Z" },
+    { url = "https://files.pythonhosted.org/packages/fe/47/d1c5ac6145fbf24865144e5f47097ecaeed041c0e72672bac92e4a1a2314/argus_cortex-0.22.0-py3-none-any.whl", hash = "sha256:cfcbd42c09d09ce4bab7363edb7825a8bbbff803bc45c3d631f1e30fce2dbf26", size = 228507, upload-time = "2026-12-14T02:49:29.374Z" },
 ]
 
 [package.optional-dependencies]
@@ -184,13 +184,13 @@ speech = [
 
 [package.metadata]
 requires-dist = [
-    { name = "argus-cortex", specifier = ">=0.20.0,<0.21" },
-    { name = "argus-cortex", extras = ["audio"], marker = "extra == 'all'", specifier = ">=0.20.0,<0.21" },
-    { name = "argus-cortex", extras = ["audio"], marker = "extra == 'dev'", specifier = ">=0.20.0,<0.21" },
-    { name = "argus-cortex", extras = ["audio"], marker = "extra == 'speech'", specifier = ">=0.20.0,<0.21" },
-    { name = "argus-cortex", extras = ["gpu", "remote", "yaml"], marker = "extra == 'gpu'", specifier = ">=0.20.0,<0.21" },
-    { name = "argus-cortex", extras = ["remote", "server", "yaml"], marker = "extra == 'all'", specifier = ">=0.20.0,<0.21" },
-    { name = "argus-cortex", extras = ["remote", "server", "yaml"], marker = "extra == 'server'", specifier = ">=0.20.0,<0.21" },
+    { name = "argus-cortex", specifier = ">=0.22.0,<0.23" },
+    { name = "argus-cortex", extras = ["audio"], marker = "extra == 'all'", specifier = ">=0.22.0,<0.23" },
+    { name = "argus-cortex", extras = ["audio"], marker = "extra == 'dev'", specifier = ">=0.22.0,<0.23" },
+    { name = "argus-cortex", extras = ["audio"], marker = "extra == 'speech'", specifier = ">=0.22.0,<0.23" },
+    { name = "argus-cortex", extras = ["gpu", "remote", "yaml"], marker = "extra == 'gpu'", specifier = ">=0.22.0,<0.23" },
+    { name = "argus-cortex", extras = ["remote", "server", "yaml"], marker = "extra == 'all'", specifier = ">=0.22.0,<0.23" },
+    { name = "argus-cortex", extras = ["remote", "server", "yaml"], marker = "extra == 'server'", specifier = ">=0.22.0,<0.23" },
     { name = "certifi", marker = "extra == 'all'", specifier = ">=2026.10.19" },
     { name = "certifi", marker = "extra == 'dev'", specifier = ">=2026.10.19" },
     { name = "certifi", marker = "extra == 'server'", specifier = ">=2026.10.19" },
