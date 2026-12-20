@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A scan no longer holds every image's bytes in memory: each phase reads a file when it needs it, so memory no longer
+  grows with the folder's size on disk (#316). A file modified or removed while the scan runs is now rejected
+  (`changed: ...`) when a later phase reads it.
+  
 ### Added
 
 - Speech scans measure CER on argus-echo's speech-to-text when `ARGUS_CURATOR_STT_URL` (or the suite-wide

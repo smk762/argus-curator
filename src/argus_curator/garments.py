@@ -25,6 +25,7 @@ import numpy as np
 import structlog
 from PIL import Image
 
+from argus_curator.imagedata import ImageData, load
 from argus_curator.models import GARMENT_LABELS, GarmentConfig, GarmentDetection, ImageResult
 from argus_curator.runtime import (
     GPU_UNAVAILABLE,
@@ -167,7 +168,7 @@ def detect(session, image: Image.Image, min_conf: float) -> list[GarmentDetectio
 
 def detect_images(
     results: list[ImageResult],
-    items: list[tuple[str, str, bytes]],
+    items: list[tuple[str, str, ImageData]],
     cfg: GarmentConfig,
     progress: Callable[[int, int], None] | None = None,
 ) -> None:
@@ -187,7 +188,7 @@ def detect_images(
             progress(i, total)
         try:
             with gpu_lease(cfg.device, "garments"):
-                r.garments = detect(session, Image.open(io.BytesIO(data_by_rel[r.rel_path])), cfg.min_conf)
+                r.garments = detect(session, Image.open(io.BytesIO(load(data_by_rel[r.rel_path]))), cfg.min_conf)
         except GPU_UNAVAILABLE:
             raise  # no GPU slot is not a bad image: fail the scan, do not skip it
         except Exception as exc:

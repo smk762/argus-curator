@@ -31,6 +31,7 @@ import structlog
 from argus_cortex.embeddings import EmbeddingSpace, embedding_space
 from PIL import Image
 
+from argus_curator.imagedata import ImageData, load
 from argus_curator.models import EmbeddingConfig, ImageResult, LikenessSource
 from argus_curator.runtime import (
     GPU_UNAVAILABLE,
@@ -176,7 +177,7 @@ def embed(session, images: list[Image.Image]) -> np.ndarray:
 
 def embed_images(
     results: list[ImageResult],
-    items: list[tuple[str, str, bytes]],
+    items: list[tuple[str, str, ImageData]],
     cfg: EmbeddingConfig,
     progress: Callable[[int, int], None] | None = None,
     *,
@@ -205,7 +206,7 @@ def embed_images(
         for r in pending[start : start + BATCH]:
             try:
                 # convert() forces the decode, so a truncated file fails here, not the batch.
-                batch.append((r, Image.open(io.BytesIO(data_by_rel[r.rel_path])).convert("RGB")))
+                batch.append((r, Image.open(io.BytesIO(load(data_by_rel[r.rel_path]))).convert("RGB")))
             except Exception as exc:
                 logger.warning("embedding_decode_failed", rel_path=r.rel_path, error=str(exc))
         if batch:

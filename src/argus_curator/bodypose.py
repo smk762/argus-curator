@@ -51,6 +51,7 @@ from argus_cortex.wire import VersionError
 from PIL import Image
 from pydantic import BaseModel, ValidationError
 
+from argus_curator.imagedata import ImageData
 from argus_curator.models import (
     BodyArms,
     BodyFacing,
@@ -383,7 +384,7 @@ def apply_stats(results: list[ImageResult], summary: PoseSummary, payload: objec
 
 def pose_images(
     results: list[ImageResult],
-    items: list[tuple[str, str, bytes]],
+    items: list[tuple[str, str, ImageData]],
     progress: Callable[[int, int], None] | None = None,
 ) -> PoseSummary:
     """Pose every image in *results* (the scanner passes the passing ones), then cluster the scan.

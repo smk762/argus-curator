@@ -24,6 +24,7 @@ import numpy as np
 import structlog
 
 from argus_curator.attributes import RawAttributes, from_readings, pool, to_attributes, to_readings
+from argus_curator.imagedata import ImageData, SourceChanged, load
 from argus_curator.models import (
     FaceCluster,
     FaceConfig,
@@ -447,7 +448,7 @@ def _assign_primary(result: ImageResult) -> None:
 
 def detect_faces(
     results: list[ImageResult],
-    items: list[tuple[str, str, bytes]],
+    items: list[tuple[str, str, ImageData]],
     cfg: FaceConfig,
     progress: Callable[[int, int], None] | None = None,
     on_done: Callable[[ImageResult, int, int], None] | None = None,
@@ -491,7 +492,11 @@ def detect_faces(
     for i, (rel, r) in enumerate(pending):
         if progress is not None and i % step == 0:
             progress(i, total)
-        bgr = _to_bgr(data_by_rel[rel])
+        try:
+            bgr = _to_bgr(load(data_by_rel[rel]))
+        except SourceChanged as exc:
+            logger.warning("face_source_changed", rel_path=rel, error=str(exc))
+            bgr = None
         if bgr is None and strict:
             raise ValueError(f"cannot decode {rel} for face detection")
         if bgr is None:
@@ -745,7 +750,7 @@ def measure_reference(
     results: list[ImageResult],
     detected: DetectedFaces,
     cfg: FaceConfig,
-    items: list[tuple[str, str, bytes]] | None = None,
+    items: list[tuple[str, str, ImageData]] | None = None,
     *,
     lease_wait_s: float | None = None,
 ) -> str | None:
@@ -783,7 +788,7 @@ def _paths_centroid(
     results: list[ImageResult],
     detected: DetectedFaces,
     cfg: FaceConfig,
-    items: list[tuple[str, str, bytes]] | None,
+    items: list[tuple[str, str, ImageData]] | None,
     lease_wait_s: float | None,
 ) -> np.ndarray | str:
     """The centroid of ``cfg.reference_paths``' primary faces, or why there is none."""
@@ -804,7 +809,10 @@ def _paths_centroid(
         if not r.passed:
             # A rejected image is never face-checked; embed it from the scan's bytes.
             if data_by_rel.get(rel) is not None:
-                unchecked.append(data_by_rel[rel])
+                try:
+                    unchecked.append(load(data_by_rel[rel]))
+                except SourceChanged as exc:
+                    logger.warning("face_source_changed", rel_path=rel, error=str(exc))
             continue
         primary = next((j for j, f in enumerate(r.faces) if f.primary), None)
         if primary is not None and (rel, primary) in index:
@@ -892,7 +900,7 @@ def reread_set_age(summary: ScanSummary, results: list[ImageResult]) -> None:
 
 def detect_and_cluster(
     results: list[ImageResult],
-    items: list[tuple[str, str, bytes]],
+    items: list[tuple[str, str, ImageData]],
     cfg: FaceConfig,
     progress: Callable[[int, int], None] | None = None,
 ) -> list[FaceCluster]:

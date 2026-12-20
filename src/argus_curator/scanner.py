@@ -36,6 +36,7 @@ import numpy as np
 import structlog
 from PIL import Image
 
+from argus_curator.imagedata import FileData, ImageData, load
 from argus_curator.models import (
     SEMANTIC_DUPLICATES_NEED_EMBEDDINGS,
     SUPPORTED_EXTS,
@@ -328,10 +329,10 @@ def _make_rejected(rel: str, abs_path: str, img: Image.Image | None, reason: str
     )
 
 
-def _score_image(rel: str, abs_path: str, data: bytes, profile: TargetProfile, cfg: ScanConfig) -> ImageResult:
+def _score_image(rel: str, abs_path: str, data: ImageData, profile: TargetProfile, cfg: ScanConfig) -> ImageResult:
     """Phase-1 assessment for one image (no GPU, thread-safe)."""
     try:
-        img = Image.open(io.BytesIO(data))
+        img = Image.open(io.BytesIO(load(data)))
         img.load()
     except Exception as exc:
         logger.warning("scan_image_open_failed", rel_path=rel, error=str(exc))
@@ -401,13 +402,28 @@ def contained_files(root: Path, exts: Collection[str]) -> list[tuple[str, Path]]
 
 def collect_images(root: Path) -> list[tuple[str, str, bytes]]:
     """Load ``(rel_path, abs_path, bytes)`` for every supported image under *root* (see :func:`contained_files`)."""
-    items: list[tuple[str, str, bytes]] = []
+    return [(rel, path, load(data)) for rel, path, data in _collect_files(root)]
+
+
+def _collect_files(root: Path) -> list[tuple[str, str, ImageData]]:
+    """:func:`collect_images` with a :class:`FileData` handle in place of each file's bytes."""
+    items: list[tuple[str, str, ImageData]] = []
     for rel, resolved in contained_files(root, SUPPORTED_EXTS):
         try:
-            items.append((rel, str(resolved), resolved.read_bytes()))
+            items.append((rel, str(resolved), FileData.open(str(resolved))))
         except OSError as exc:
             logger.warning("scan_collect_read_error", path=str(resolved), error=str(exc))
     return items
+
+
+def _reject_changed(results: list[ImageResult], items: list[tuple[str, str, ImageData]]) -> set[str]:
+    """Reject every row whose file a phase found changed; return their ``rel_path``."""
+    changed = {rel for rel, _abs, data in items if isinstance(data, FileData) and data.changed.is_set()}
+    for row in results:
+        if row.rel_path in changed and row.passed:
+            row.passed = False
+            row.reject_reason = "changed: the file was modified or removed during the scan"
+    return changed
 
 
 # ---------------------------------------------------------------------------
@@ -605,7 +621,7 @@ def drop_results(summary: ScanSummary, gone: Collection[str]) -> None:
 
 
 def scan_items(
-    items: list[tuple[str, str, bytes]],
+    items: list[tuple[str, str, ImageData]],
     profile: TargetProfile,
     cfg: ScanConfig,
     faces_cfg: FaceConfig,
@@ -1220,6 +1236,12 @@ def scan_items(
         finish("guard")
 
     check_cancelled()
+    # A file that changed under the scan has checks missing: never keep it.
+    if changed := _reject_changed(results, items):
+        logger.warning("scan_sources_changed", count=len(changed))
+        face_clusters = recount_identities(face_clusters, results)
+        vectors = {rel: v for rel, v in vectors.items() if rel not in changed}
+        deliver("clustering", 0, total, results, force=True)
     emit("clustering", 0, total)
     _mark_duplicates(results, cfg, vectors)
     multi = _assign_clusters(results)
@@ -1281,7 +1303,7 @@ def scan_folder(
         raise NotADirectoryError(f"Not a directory: {root}")
 
     _emit(progress, "collecting", 0, 0)
-    items = collect_images(root)
+    items = _collect_files(root)
     logger.info("scan_folder_start", folder=str(root), count=len(items))
     if not items:
         logger.warning("scan_folder_empty", folder=str(root))

@@ -19,6 +19,7 @@ import shutil
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import partial
 from itertools import product
 from pathlib import Path
 from typing import Literal
@@ -27,6 +28,7 @@ import structlog
 from PIL import Image, ImageOps
 from pydantic import ValidationError
 
+from argus_curator.imagedata import FileData, ImageData, SourceChanged, load
 from argus_curator.models import CropBox, CropConfig, WatermarkDetection
 
 logger = structlog.get_logger()
@@ -188,7 +190,7 @@ def plan_crop(
 class CropOutcome:
     """What :func:`apply` did to a scan's items."""
 
-    items: list[tuple[str, str, bytes]]
+    items: list[tuple[str, str, ImageData]]
     # rel_path -> the box now baked into its bytes, and where the box came from.
     applied: dict[str, CropBox] = field(default_factory=dict)
     sources: dict[str, Literal["manual", "detected"]] = field(default_factory=dict)
@@ -198,8 +200,14 @@ class CropOutcome:
     watermarks: dict[str, list[WatermarkDetection]] = field(default_factory=dict)
 
 
+def _cropped(data: ImageData, box: CropBox) -> ImageData:
+    """*data* cropped to *box*. A file is cropped once here, to see that it can be, and again on each read."""
+    out = crop_bytes(load(data), box)
+    return data.then(partial(crop_bytes, box=box)) if isinstance(data, FileData) else out
+
+
 def apply(
-    items: list[tuple[str, str, bytes]],
+    items: list[tuple[str, str, ImageData]],
     cfg: CropConfig,
     *,
     progress: Callable[[int, int], None] | None = None,
@@ -250,13 +258,13 @@ def apply(
 
     # Decode + re-encode is the slow part; Pillow drops the GIL for both, so crop side by side.
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        futures = {rel: pool.submit(crop_bytes, data, boxes[rel]) for rel, _a, data in items if rel in boxes}
+        futures = {rel: pool.submit(_cropped, data, boxes[rel]) for rel, _a, data in items if rel in boxes}
         for rel, abs_path, data in items:
             if (fut := futures.get(rel)) is not None:
                 try:
                     data = fut.result()
                     out.applied[rel] = boxes[rel]
-                except CropError as exc:
+                except (CropError, SourceChanged) as exc:
                     out.errors[rel] = str(exc)
                     out.sources.pop(rel, None)
             out.items.append((rel, abs_path, data))
