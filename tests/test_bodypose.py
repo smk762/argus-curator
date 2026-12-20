@@ -128,16 +128,17 @@ def _item(image: str, *, usable: bool, cluster: int | None = None, **extra: Any)
 
 def _stats(items: list[dict[str, Any]], clusters: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
     usable = sum(1 for i in items if i.get("usable"))
-    paired = usable > 1  # under 2 usable poses there is no pair, and puppet sends 0 for every ratio over pairs
+    pairs = usable * (usable - 1) // 2
+    # As puppet answers: with no pair to compare, the share and both distances are 0.
     return {
         "params": {},
         "puppet_version": "1.1",
         "count": len(items),
         "usable": usable,
-        "comparable_pairs": usable * (usable - 1) // 2,
-        "comparable_share": 1.0 if paired else 0.0,
-        "diversity": 0.42 if paired else 0.0,
-        "mean_pairwise_distance": 0.3 if paired else 0.0,
+        "comparable_pairs": pairs,
+        "comparable_share": 1.0 if pairs else 0.0,
+        "diversity": 0.42 if pairs else 0.0,
+        "mean_pairwise_distance": 0.3 if pairs else 0.0,
         "cluster_count": len(clusters),
         "largest_cluster_share": max((c["share"] for c in clusters), default=0.0),
         "clusters": clusters,
