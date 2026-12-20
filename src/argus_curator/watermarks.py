@@ -35,6 +35,7 @@ from argus_cortex.moderation._http import (
 )
 from PIL import Image, ImageOps
 
+from argus_curator.imagedata import ImageData, load
 from argus_curator.models import WatermarkDetection
 from argus_curator.remote import MAX_FAILURES_WITHOUT_SUCCESS, RemoteService
 
@@ -145,7 +146,7 @@ Checked = tuple[list[WatermarkDetection], tuple[int, int]]
 
 
 def detect_all(
-    items: dict[str, bytes],
+    items: dict[str, ImageData],
     progress: Callable[[int, int], None] | None = None,
     cancelled: Callable[[], None] | None = None,
 ) -> dict[str, Checked | str]:
@@ -163,9 +164,9 @@ def detect_all(
     if det is None:
         raise WatermarkCheckFailed(f"{URL_ENV} is not set")
 
-    def one(data: bytes) -> Checked | str:
+    def one(data: ImageData) -> Checked | str:
         try:
-            sent, size = upright(data)
+            sent, size = upright(load(data))
         except Exception as exc:
             return f"cannot open: {exc}"
         return det.check(sent), size

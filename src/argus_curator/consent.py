@@ -37,6 +37,7 @@ from argus_cortex.hashing import sha256_hex
 from argus_cortex.provenance import Provenance, pseudonymise
 from pydantic import ValidationError
 
+from argus_curator.imagedata import ImageData, SourceChanged, load, sha256_of
 from argus_curator.models import (
     ConsentBinding,
     ConsentCheck,
@@ -141,7 +142,7 @@ def faces_for_consent(faces_cfg: FaceConfig) -> FaceConfig:
 def prepare(
     folder: Path,
     cfg: ConsentConfig,
-    items: list[tuple[str, str, bytes]],
+    items: list[tuple[str, str, ImageData]],
     faces_cfg: FaceConfig,
     *,
     at: datetime | None = None,
@@ -169,9 +170,9 @@ def prepare(
         return Prepared(check(eligible=False, reason=problem[0], detail=problem[1], **hashes), record)
 
     wanted = set(record.reference_images)
-    found: dict[str, tuple[str, bytes]] = {}
+    found: dict[str, tuple[str, ImageData]] = {}
     for rel, _abs, data in items:
-        digest = sha256_hex(data)
+        digest = sha256_of(data)
         if digest in wanted and digest not in found:
             found[digest] = (rel, data)
     missing = len(wanted) - len(found)
@@ -191,9 +192,9 @@ def prepare(
 
     try:
         embedding = faces_mod.reference_embedding(
-            [data for _, data in found.values()], faces_cfg, lease_wait_s=lease_wait_s
+            [load(data) for _, data in found.values()], faces_cfg, lease_wait_s=lease_wait_s
         )
-    except ValueError as exc:
+    except (ValueError, SourceChanged) as exc:
         return Prepared(
             check(
                 eligible=False,

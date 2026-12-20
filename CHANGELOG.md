@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A scan no longer holds every image's bytes in memory: each phase reads a file when it needs it, so memory no longer
+  grows with the folder's size on disk (#316). A file modified or removed while the scan runs is now rejected
+  (`changed: ...`) when a later phase reads it.
+
 ### Changed
 
 - Requires argus-cortex 0.22 (`>=0.22.0,<0.23`; was 0.20). A set but unrecognised `CURATOR_ALLOW_MOVE`, `CURATOR_ALLOW_DELETE` or
