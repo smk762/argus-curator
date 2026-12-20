@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The watermark, EraX, pose and guard-judge clients use cortex's public `moderation.transport` instead of the private
+  `moderation._http`, and the watermark pre-flight check is cortex's `unreachable()`. Nothing changes for a caller.
 - Requires argus-cortex 0.22 (`>=0.22.0,<0.23`; was 0.20). A set but unrecognised `CURATOR_ALLOW_MOVE`, `CURATOR_ALLOW_DELETE` or
   `CURATOR_DEVMODE` (`=enabled`) now stops the server at start, naming the variable, where it used to read as off. A
   world-writable GPU lock directory (the old `/tmp/argus-gpu`) is refused.
