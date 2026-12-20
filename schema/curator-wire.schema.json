@@ -4318,9 +4318,7 @@
       },
       "required": [
         "kind",
-        "source",
-        "cleared",
-        "demo_ready"
+        "source"
       ],
       "title": "Provenance",
       "type": "object"
@@ -4489,7 +4487,7 @@
           "$ref": "#/$defs/SpeechConfig"
         },
         "target_profile": {
-          "oneOf": [
+          "anyOf": [
             {
               "$ref": "#/$defs/TargetProfile"
             },
@@ -4747,7 +4745,7 @@
           "default": null
         },
         "target_profile": {
-          "oneOf": [
+          "anyOf": [
             {
               "$ref": "#/$defs/TargetProfile"
             },
