@@ -30,7 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   3.13 (was 3.12) (#314).
 - Requires argus-cortex 0.23 (`>=0.23.0,<0.24`; was 0.20). A set but unrecognised `CURATOR_ALLOW_MOVE`, `CURATOR_ALLOW_DELETE` or
   `CURATOR_DEVMODE` (`=enabled`) now stops the server at start, naming the variable, where it used to read as off. A
-  world-writable GPU lock directory (the old `/tmp/argus-gpu`) is refused.
+  world-writable GPU lock directory (the old `/tmp/argus-gpu`) is refused. So is a lock file other users
+  can open: delete a `0666` `argus-gpu.lock` an older version left behind.
 
 ## [0.27.0] - 2026-12-14
 
