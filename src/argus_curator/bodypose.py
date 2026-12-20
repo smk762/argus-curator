@@ -18,7 +18,7 @@ to be down (:func:`remote.check_all`).
 
 Puppet's answers are validated against argus-cortex's ``pose_wire`` models
 (``PoseResult``, ``PoseSetStats``; ``puppet_version`` major 1), the one contract
-every puppet reader shares, and sent over cortex's ``moderation._http`` helpers.
+every puppet reader shares, and sent over cortex's ``moderation.transport`` helpers.
 A label value this build does not know reads ``unknown`` rather than failing the
 image, and fields it does not know travel on to ``/stats`` untouched. The stage runs after faces, and the face hint is
 turned into the EXIF-upright frame puppet reads. Clusters are scan-level;
@@ -44,7 +44,7 @@ from typing import Any, get_args
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import structlog
-from argus_cortex.moderation._http import CheckFailed, _request_json, service_url, sibling_url
+from argus_cortex.moderation.transport import CheckFailed, request_json, service_url, sibling_url
 from argus_cortex.peers import peer_auth_headers
 from argus_cortex.pose_wire import PoseLabels, PoseResult, PoseSetStats
 from argus_cortex.wire import VersionError
@@ -262,7 +262,7 @@ class PuppetClient:
         headers = {"Content-Type": content_type, "X-Argus-Priority": PRIORITY, **peer_auth_headers("puppet", url)}
         for attempt in range(MAX_RETRIES + 1):
             try:
-                return _request_json("POST", url, body, headers, timeout, SERVICE_NAME, PoseCheckFailed)
+                return request_json("POST", url, body, headers, timeout, SERVICE_NAME, PoseCheckFailed)
             except PoseCheckFailed as exc:
                 wait = _retry_after(exc)
                 if wait is None or attempt == MAX_RETRIES:

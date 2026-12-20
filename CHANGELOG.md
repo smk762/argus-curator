@@ -24,11 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The watermark, EraX, pose, guard-judge and speech-to-text clients use cortex's public
+  `moderation.transport` instead of the private `moderation._http`, and the watermark pre-flight check is cortex's `unreachable()`. Nothing changes for a caller.
 - **Breaking: Python 3.11 is dropped.** The minimum is 3.12, CI tests 3.12 and 3.13, and the container image runs on
   3.13 (was 3.12) (#314).
-- Requires argus-cortex 0.22 (`>=0.22.0,<0.23`; was 0.20). A set but unrecognised `CURATOR_ALLOW_MOVE`, `CURATOR_ALLOW_DELETE` or
+- Requires argus-cortex 0.23 (`>=0.23.0,<0.24`; was 0.20). A set but unrecognised `CURATOR_ALLOW_MOVE`, `CURATOR_ALLOW_DELETE` or
   `CURATOR_DEVMODE` (`=enabled`) now stops the server at start, naming the variable, where it used to read as off. A
-  world-writable GPU lock directory (the old `/tmp/argus-gpu`) is refused.
+  world-writable GPU lock directory (the old `/tmp/argus-gpu`) is refused. So is a lock file other users
+  can open: delete a `0666` `argus-gpu.lock` an older version left behind.
 
 ## [0.27.0] - 2026-12-14
 

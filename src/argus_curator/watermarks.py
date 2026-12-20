@@ -15,23 +15,20 @@ opt-out: it runs only when a scan asks for ``crops.detect``.
 
 from __future__ import annotations
 
-import http.client
 import io
-import urllib.error
-import urllib.request
 from collections.abc import Callable
 from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 from urllib.parse import urlsplit, urlunsplit
 
 import structlog
-from argus_cortex.moderation._http import (
-    _OPENER,
+from argus_cortex.moderation.transport import (
     CheckFailed,
-    _split_credentials,
     is_number,
     multipart_image,
     post_json,
     service_url,
+    sibling_url,
+    unreachable,
 )
 from PIL import Image, ImageOps
 
@@ -103,19 +100,8 @@ class WatermarkClient:
         contract, so a server with no ``/health`` still counts as up: any answer
         below 500 does. The message leaves the URL out, as it can hold a credential.
         """
-        parts = urlsplit(self.url)
-        if parts.scheme not in ("http", "https"):
-            return "is not an http(s) URL"
-        health = parts._replace(path=parts.path.removesuffix("/infer") + "/health", query="")
-        url, headers = _split_credentials(urlunsplit(health))
-        try:
-            with _OPENER.open(urllib.request.Request(url, headers=headers), timeout=HEALTH_TIMEOUT):  # noqa: S310
-                return None
-        except urllib.error.HTTPError as exc:
-            exc.close()
-            return f"returned HTTP {exc.code}" if exc.code >= 500 else None
-        except (http.client.HTTPException, OSError) as exc:  # OSError covers URLError and timeouts
-            return f"is not answering: {getattr(exc, 'reason', exc)}"
+        health = urlsplit(sibling_url(self.url, "/infer", "/health"))._replace(query="")
+        return unreachable(urlunsplit(health), HEALTH_TIMEOUT)
 
 
 PEER = "watermark"

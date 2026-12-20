@@ -32,8 +32,8 @@ from urllib.parse import urlsplit
 
 import structlog
 from argus_cortex.moderation import GuardCheckFailed, ModerationConfigError
-from argus_cortex.moderation._http import _request_json
-from argus_cortex.moderation.singguard import _EXPLANATION_MAX, downscale
+from argus_cortex.moderation.singguard import EXPLANATION_MAX, downscale
+from argus_cortex.moderation.transport import request_json
 
 from argus_curator.models import GuardResult
 from argus_curator.remote import env_value, float_env, peer_base, url_env_in_use
@@ -171,7 +171,7 @@ def read_verdict(content: str, policy_text: str, judge_model: str) -> GuardResul
         if not rules:
             raise GuardCheckFailed("the guard judge called the image unsafe under no rule of the policy")
     reason = payload.get("reason")
-    explanation = reason.strip()[:_EXPLANATION_MAX] if isinstance(reason, str) and reason.strip() else None
+    explanation = reason.strip()[:EXPLANATION_MAX] if isinstance(reason, str) and reason.strip() else None
     return GuardResult(safe=safe, rules=rules, explanation=explanation, model=judge_model, thinking=THINKING)
 
 
@@ -221,7 +221,7 @@ class GuardJudge:
         }
         with _leased(self.model, self.base) as url:
             try:
-                answer = _request_json(
+                answer = request_json(
                     "POST",
                     f"{url}/api/chat",
                     json.dumps(body).encode(),

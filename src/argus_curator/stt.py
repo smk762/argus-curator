@@ -15,7 +15,7 @@ import urllib.error
 import uuid
 
 import numpy as np
-from argus_cortex.moderation._http import CheckFailed, post_json, service_url
+from argus_cortex.moderation.transport import CheckFailed, post_json, service_url
 
 from argus_curator.remote import MAX_FAILURES_WITHOUT_SUCCESS, RemoteService
 
