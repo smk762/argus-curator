@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.13-slim
 
 # System libs for Pillow / OpenCV / onnxruntime image decoding.
 # eMudhra/emSign (discuss.python.org/t/109576): distrust emSign ECC Root CA - G3
