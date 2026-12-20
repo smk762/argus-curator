@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `argus-curator blizzard-unpack` turns the Blizzard Challenge 2027 parquet (NURC, FalAR-TTS) into WAVs and
+  `blizzard.tsv`, which speech scans read as `transcripts: blizzard` (also under `auto`). Needs the new
+  `argus-curator[blizzard]` extra (pyarrow) (#202).
+
 ### Changed
 
 - Requires argus-cortex 0.22 (`>=0.22.0,<0.23`; was 0.20). A set but unrecognised `CURATOR_ALLOW_MOVE`, `CURATOR_ALLOW_DELETE` or

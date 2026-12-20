@@ -1205,9 +1205,10 @@ SpeechCheck = Literal[
 SPEECH_CHECKS: tuple[SpeechCheck, ...] = SpeechCheck.__args__
 
 # Where a clip's transcript came from: a ``<clip>.txt`` beside it, LJSpeech's
-# ``metadata.csv``, or a Common Voice ``*.tsv``, both at the scanned folder's top.
-TranscriptSource = Literal["sidecar", "ljspeech", "common_voice"]
-TranscriptLayout = Literal["auto", "sidecar", "ljspeech", "common_voice"]
+# ``metadata.csv``, a Common Voice ``*.tsv``, or the ``blizzard.tsv`` that
+# ``blizzard-unpack`` writes (#202), each at the scanned folder's top.
+TranscriptSource = Literal["sidecar", "ljspeech", "common_voice", "blizzard"]
+TranscriptLayout = Literal["auto", "sidecar", "ljspeech", "common_voice", "blizzard"]
 
 # Which voice activity detector marks a clip's speech frames (#204): the energy
 # VAD (numpy, no model) or Silero VAD (a pinned ONNX model, on CPU).
