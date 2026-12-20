@@ -517,7 +517,8 @@
               "enum": [
                 "sidecar",
                 "ljspeech",
-                "common_voice"
+                "common_voice",
+                "blizzard"
               ],
               "type": "string"
             },
@@ -5916,7 +5917,8 @@
             "auto",
             "sidecar",
             "ljspeech",
-            "common_voice"
+            "common_voice",
+            "blizzard"
           ],
           "title": "Transcripts",
           "type": "string"
