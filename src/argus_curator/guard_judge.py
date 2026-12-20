@@ -54,8 +54,8 @@ THINKING = "judge"
 NO_VERDICT = re.compile(r"\bHTTP 50[02]\b")
 
 _LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".home.arpa")
-# Dotted numeric forms libc's inet_aton accepts (127.1, 0x7f.0.0.1) and ipaddress.ip_address does not.
-_NUMERIC_HOST = re.compile(r"^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$", re.IGNORECASE)
+# Dotted numeric forms libc's inet_aton accepts (127.1, 0x7f.0.0.1, 0177.0.0.1) and ipaddress.ip_address does not.
+INET_ATON_FORM = re.compile(r"^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$", re.IGNORECASE)
 _RULE_MAX = 200
 _HEADING = re.compile(r"^#+\s*([A-Z]\.\s.+?)\s*$", re.MULTILINE)
 
@@ -89,7 +89,7 @@ def _literal_address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address
         return ipaddress.ip_address(host)
     except ValueError:
         pass
-    if _NUMERIC_HOST.fullmatch(host) is None:
+    if INET_ATON_FORM.fullmatch(host) is None:
         return None
     try:
         return ipaddress.IPv4Address(socket.inet_aton(host))

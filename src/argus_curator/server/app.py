@@ -37,7 +37,6 @@ import ipaddress
 import json
 import os
 import queue
-import re
 import socket
 import threading
 import uuid
@@ -88,6 +87,9 @@ from argus_curator.consent import ConsentRefused
 from argus_curator.embeddings import embeddings_available
 from argus_curator.faces import faces_available
 from argus_curator.garments import garments_available
+
+# cortex 0.23 parses these itself: use its HostGuard and drop this once the pin allows it.
+from argus_curator.guard_judge import INET_ATON_FORM
 from argus_curator.models import (
     MANIFEST_VERSION,
     SPEECH_MANIFEST_VERSION,
@@ -614,9 +616,6 @@ def _faces_from_bytes(data: bytes, body: bool = False) -> dict[str, Any]:
 # argus_cortex.peers.peer_token_env("curator"), so one suite-file line reaches curator and its callers.
 API_TOKEN_ENV = "ARGUS_CURATOR_API_TOKEN"
 
-# Dotted numeric forms libc's inet_aton accepts (127.1, 0x7f.0.0.1, 0177.0.0.1) and ipaddress does not.
-_NUMERIC_HOST = re.compile(r"^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$", re.IGNORECASE)
-
 
 def _request_hostname(hostport: str) -> str | None:
     """The host of a ``Host`` header (``h``, ``h:80``, ``[::1]:80``), lower-cased, or None when it does not parse."""
@@ -640,7 +639,7 @@ def _host_rebind_proof(host: str) -> bool:
         return True
     except ValueError:
         pass
-    if _NUMERIC_HOST.fullmatch(host) is None:
+    if INET_ATON_FORM.fullmatch(host) is None:
         return False
     try:
         socket.inet_aton(host)
