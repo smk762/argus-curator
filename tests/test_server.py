@@ -181,6 +181,7 @@ def test_detectors_keys(client: TestClient) -> None:
         "watermark",
         "singguard",
         "puppet",
+        "stt",
         "singguard_policies",
         "singguard_thinking_modes",
         "singguard_thinking_default",

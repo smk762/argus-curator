@@ -16,7 +16,7 @@ import pytest
 from argus_cortex.service import ServiceHealth
 from fastapi.testclient import TestClient
 
-from argus_curator import bodypose, erax, guard, nsfw, watermarks
+from argus_curator import bodypose, erax, guard, nsfw, stt, watermarks
 from argus_curator.models import MANIFEST_VERSION, SPEECH_MANIFEST_VERSION
 from argus_curator.runtime import ModelUnavailable
 from argus_curator.server.app import create_app
@@ -26,6 +26,7 @@ PEERS = [
     (nsfw, "ARGUS_CURATOR_NUDENET_URL", "ARGUS_NUDENET_URL"),
     (erax, "ARGUS_CURATOR_ERAX_URL", "ARGUS_ERAX_URL"),
     (watermarks, "ARGUS_CURATOR_WATERMARK_URL", "ARGUS_WATERMARK_URL"),
+    (stt, "ARGUS_CURATOR_STT_URL", "ARGUS_WHISPER_URL"),
     (guard, "ARGUS_CURATOR_SINGGUARD_URL", "ARGUS_SINGGUARD_URL"),
     (bodypose, "ARGUS_CURATOR_PUPPET_URL", "ARGUS_PUPPET_URL"),
 ]
@@ -171,7 +172,7 @@ def test_detectors_reports_a_suite_wide_server_as_configured(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     before = client.get("/detectors").json()
-    assert not any(before[name] for name in ("nudenet", "erax", "watermark", "singguard", "puppet"))
+    assert not any(before[name] for name in ("nudenet", "erax", "watermark", "stt", "singguard", "puppet"))
     monkeypatch.setenv("ARGUS_SINGGUARD_URL", "http://suite-wide.test:9150")
     after = client.get("/detectors").json()
     assert after["singguard"] is True and after["nudenet"] is False

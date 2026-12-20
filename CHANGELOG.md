@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Speech scans measure CER on argus-echo's speech-to-text when `ARGUS_CURATOR_STT_URL` (or the suite-wide
+  `ARGUS_WHISPER_URL`) is set, so `max_cer` now works from the server and the CLI; `GET /detectors` reports `stt`
+  (#203). **Setting either variable sends every speech scan's passing clips to that server.**
+
 ### Changed
 
 - Requires argus-cortex 0.22 (`>=0.22.0,<0.23`; was 0.20). A set but unrecognised `CURATOR_ALLOW_MOVE`, `CURATOR_ALLOW_DELETE` or

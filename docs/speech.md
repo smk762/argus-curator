@@ -74,7 +74,7 @@ one, and `reject_detail` says what was measured. `null` turns a threshold off.
 | `snr` | speech frames' power over the rest (the `vad`'s mask, [below](#silero-vad)) | off (`min_snr_db`) |
 | `speech_ratio` | share of 10 ms frames the `vad` marks as speech: the energy VAD (default) or Silero | off (`min_speech_ratio`) |
 | `mos` | DNSMOS OVRL, 1-5 (with `mos: true`) | off (`min_mos`); with it set, a clip DNSMOS couldn't score is rejected |
-| `cer` | CER of the transcript against an STT pass | off (`max_cer`); needs an STT engine, see below |
+| `cer` | CER of the transcript against an STT pass | off (`max_cer`); needs an STT server, see below |
 | `language` | the language-ID model disputes the corpus language label ([below](#language-labels)) | off: a dispute is flagged, and rejects only with `reject_language_mismatch` |
 
 The score (0-1) weights the measured terms (`weight_mos` 0.5 on (OVRL-1)/4,
@@ -196,14 +196,25 @@ length. On CUDA it loads and runs under the host GPU lease as the kind `mos`
 
 ## CER and argus-echo
 
-`speech.Transcriber` is the hook for a speech-to-text pass: mono samples and a
-rate in, text out. Given one, `scan_speech_folder(..., transcriber=...)`
-records `stt_transcript` and `cer` on every passing clip with a transcript, and
-`max_cer` rejects clips past it. Curator ships no STT model. It will call
-argus-echo's engine once that exists
-([argus-echo#4](https://github.com/smk762/argus-echo/issues/4),
-[#203](https://github.com/smk762/argus-curator/issues/203)). Until then a scan
-that sets `max_cer` is refused.
+With a speech-to-text server configured, a speech scan records `stt_transcript`
+and `cer` on every passing clip with a transcript, and `max_cer` rejects clips
+past it (a clip the server could not transcribe included). Curator ships no STT
+model: it posts each clip as a WAV to [argus-echo](https://github.com/smk762/argus-echo)'s
+`stt` engine (`POST /transcribe`), one at a time.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ARGUS_CURATOR_STT_URL` | unset (no CER) | The engine's origin, e.g. `http://<ECHO_HOST>:8144`. Unset, the suite-wide `ARGUS_WHISPER_URL` is read ([one name for the whole suite](nudity.md#one-name-for-the-whole-suite)); `off` here keeps clips from being sent whatever that says |
+| `ARGUS_CURATOR_STT_TIMEOUT` | `120` | Seconds to wait on one request |
+
+The server and `argus-curator scan --modality speech` use it when it is set, and
+`GET /detectors` reports it as `stt`. Only the audio and a two-letter language
+(from the corpus label, when it has one) are sent. A `503` is retried twice,
+10 s apart; after 8 failures in a row the remaining clips are not sent. Without
+a server, a scan that sets `max_cer` is refused.
+
+A library caller passes its own `speech.Transcriber` (mono samples and a rate
+in, text out): `scan_speech_folder(..., transcriber=...)`.
 
 ## Speakers
 

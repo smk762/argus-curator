@@ -423,7 +423,7 @@ def test_a_transcriber_without_a_gpu_slot_fails_the_scan_not_the_clips(tmp_path:
 
 def test_max_cer_without_an_stt_engine_is_refused(tmp_path: Path) -> None:
     clip(tmp_path / "a.wav")
-    with pytest.raises(ModelUnavailable, match="argus-echo#4"):
+    with pytest.raises(ModelUnavailable, match="ARGUS_CURATOR_STT_URL"):
         scan_speech_folder(tmp_path, cfg=SpeechConfig(max_cer=0.1))
 
 
@@ -630,7 +630,7 @@ def test_speech_scans_refuse_image_checks_and_unconfigured_models(speech_server:
     resp = client.post("/scan/folder", json={**SPEECH_SCAN, "faces": {"enabled": True}})
     assert resp.status_code == 422 and "runs no image checks" in resp.text
     resp = client.post("/scan/folder", json={**SPEECH_SCAN, "speech": {"max_cer": 0.1}})
-    assert resp.status_code == 400 and "argus-echo#4" in resp.text
+    assert resp.status_code == 400 and "ARGUS_CURATOR_STT_URL" in resp.text
     resp = client.post("/scan/folder", json={**SPEECH_SCAN, "speech": {"mos": True}})
     assert resp.status_code == 400 and "DNSMOS" in resp.text
 
