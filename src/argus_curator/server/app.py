@@ -80,6 +80,7 @@ from argus_curator import prefilter as prefilter_mod
 from argus_curator import silero as silero_mod
 from argus_curator import speakers as speakers_mod
 from argus_curator import speech as speech_mod
+from argus_curator import stt as stt_mod
 from argus_curator import watermarks as watermarks_mod
 from argus_curator.attributes import fairface_available, mivolo_available
 from argus_curator.bodies import bodies_available
@@ -253,6 +254,8 @@ def _detectors() -> dict[str, bool | list[str] | str | None]:
         "nudenet": nsfw_mod.configured(),
         "erax": erax_mod.configured(),
         "watermark": watermarks_mod.configured(),
+        # A speech-to-text URL (argus-echo) is configured, so speech scans measure CER; not probed.
+        "stt": stt_mod.configured(),
         "singguard": guard_mod.configured(),
         # An argus-puppet URL is configured (the body-pose stage); reachability is not probed.
         "puppet": bodypose_mod.configured(),
@@ -1015,7 +1018,11 @@ def create_app(
         if req.is_speech:
             # The image checks are refused by ScanRequest itself; a speech scan
             # needs only its decoder and, when asked, DNSMOS.
-            if (why := speech_mod.problem(req.speech)) is not None:
+            try:
+                transcriber = stt_mod.client()
+            except ModelUnavailable as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from None
+            if (why := speech_mod.problem(req.speech, transcriber)) is not None:
                 raise HTTPException(status_code=400, detail=why)
             return
         # A prefilter rule needs its check: without it drop_nsfw drops nothing
@@ -1133,7 +1140,7 @@ def create_app(
 
     def _requested_checks(req: ScanRequest) -> list[str]:
         if req.is_speech:
-            return speech_mod.requested_checks(req.speech)
+            return speech_mod.requested_checks(req.speech, stt_mod.client())
         return scanner.requested_checks(req.faces, req.nsfw, req.guard)
 
     def _run_scan(
@@ -1152,6 +1159,7 @@ def create_app(
                 folder,
                 req.target_profile,
                 req.speech,
+                transcriber=stt_mod.client(),
                 scan_id=scan_id,
                 progress=progress,
                 chunk=chunk,

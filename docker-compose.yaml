@@ -72,6 +72,8 @@ services:
       # Body pose on argus-puppet (e.g. http://<PUPPET_HOST>:8220), off unless .env sets
       # a URL. Opt-out once set, like NudeNet; a down puppet never fails a scan.
       - ARGUS_CURATOR_PUPPET_URL=${ARGUS_CURATOR_PUPPET_URL-}
+      # argus-echo speech-to-text, for CER on speech scans (docs/speech.md).
+      - ARGUS_CURATOR_STT_URL=${ARGUS_CURATOR_STT_URL-}
       # cascade: fast on every frame, slow only on what fast flags (slow's verdict stands).
       - ARGUS_CURATOR_SINGGUARD_THINKING=${ARGUS_CURATOR_SINGGUARD_THINKING-cascade}
       # What the scan already knows, sent as recorded context. Empty sends the image alone.

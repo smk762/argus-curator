@@ -1438,6 +1438,7 @@ def _scan_speech(
     from pydantic import ValidationError
 
     from argus_curator import dnsmos as dnsmos_mod
+    from argus_curator import stt as stt_mod
     from argus_curator.models import SpeechConfig, SpeechTargetProfile
     from argus_curator.runtime import ModelUnavailable
     from argus_curator.speech import scan_speech_folder
@@ -1490,7 +1491,7 @@ def _scan_speech(
 
     typer.echo(f"Scanning speech clips in {source} (recursive) ...")
     try:
-        summary = scan_speech_folder(source, profile, cfg)
+        summary = scan_speech_folder(source, profile, cfg, transcriber=stt_mod.client())
     except ModelUnavailable as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc

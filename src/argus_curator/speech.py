@@ -101,7 +101,7 @@ DUPLICATE_LENGTH_TOLERANCE = 0.10
 class Transcriber(Protocol):
     """An STT engine for the CER check: mono float32 samples at *sample_rate* in, text out.
 
-    The hook argus-echo's speech-to-text (argus-echo#4) plugs into; a scan
+    The hook argus-echo's speech-to-text (:mod:`argus_curator.stt`) plugs into; a scan
     without one measures no CER and refuses ``SpeechConfig.max_cer``.
     """
 
@@ -135,7 +135,7 @@ def problem(cfg: SpeechConfig, transcriber: Transcriber | None = None) -> str | 
     if not speech_available():
         return "speech scans need soundfile: pip install argus-curator[speech]"
     if cfg.max_cer is not None and transcriber is None:
-        return "max_cer needs a speech-to-text engine (argus-echo#4), and none is configured"
+        return "max_cer needs a speech-to-text engine, and none is configured: set ARGUS_CURATOR_STT_URL (argus-echo)"
     if cfg.mos and not dnsmos.dnsmos_available():
         return f"DNSMOS requested but the model is not in place (argus-curator dnsmos-fetch, or {dnsmos.MODEL_ENV})"
     if cfg.vad == "silero" and (why := silero.problem()) is not None:
@@ -749,7 +749,7 @@ def scan_speech_folder(
         with lock:
             completed.add("mos")
 
-    # Phase 3: the CER hook (argus-echo#4), on the clips still passing that have a transcript.
+    # Phase 3: the CER hook (argus-echo, see stt.py), on the clips still passing that have a transcript.
     if transcriber is not None:
         pending = [rows[rel] for rel in order if rel in rows and rows[rel].passed and rows[rel].transcript]
         emit("cer", 0, len(pending))
