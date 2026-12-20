@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Speech scans measure CER on argus-echo's speech-to-text when `ARGUS_CURATOR_STT_URL` (or the suite-wide
+  `ARGUS_WHISPER_URL`) is set, so `max_cer` now works from the server and the CLI; `GET /detectors` reports `stt`
+  (#203). **Setting either variable sends every speech scan's passing clips to that server.**
 - `argus-curator blizzard-unpack` turns the Blizzard Challenge 2027 parquet (NURC, FalAR-TTS) into WAVs and
   `blizzard.tsv`, which speech scans read as `transcripts: blizzard` (also under `auto`). Needs the new
   `argus-curator[blizzard]` extra (pyarrow) (#202).
