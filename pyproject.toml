@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Image and speech curation and moderation: quality scoring, near-duplicate dedup, face clustering, and apparent-age, scene and garment tagging with auditable filters; standalone or as LoRA and voice data prep"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 authors = [{ name = "smk762" }]
 keywords = [
     "curation", "dataset", "lora", "training", "diffusion",
@@ -21,7 +21,6 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Scientific/Engineering :: Image Recognition",
@@ -125,6 +124,8 @@ lid-convert = [
 # (soundfile, which bundles libsndfile), and onnxruntime for the optional DNSMOS
 # score (`argus-curator dnsmos-fetch`). Everything else is numpy.
 speech = ["argus-cortex[audio]>=0.22.0,<0.23", "onnxruntime>=1.16"]
+# `argus-curator blizzard-unpack` reads the Blizzard 2027 parquet (#202); the scan itself does not.
+blizzard = ["pyarrow>=15"]
 # Composed from the extras above rather than hand-duplicating them, so a new
 # member of `server`/`cli`/`faces` cannot silently go missing from `all`.
 all = ["argus-curator[server,cli,faces,speech]"]
@@ -135,6 +136,8 @@ dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "hypothesis>=6.100",
+    # The blizzard-unpack tests write and read real parquet.
+    "pyarrow>=15",
     "ruff>=0.5",
     "httpx>=0.27",
     "httpx2>=2.7",
@@ -168,7 +171,7 @@ testpaths = ["tests"]
 filterwarnings = ["ignore::DeprecationWarning"]
 
 [tool.ruff]
-target-version = "py311"
+target-version = "py312"
 line-length = 120
 
 [tool.ruff.lint]

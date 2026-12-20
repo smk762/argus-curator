@@ -49,7 +49,6 @@ from argus_cortex.taxonomy import (  # re-exported: the suite's one taxonomy, no
     TargetStyle,  # noqa: F401
 )
 from argus_cortex.taxonomy import TargetProfile as _CortexTargetProfile
-from argus_cortex.wire import render_schema as _cortex_render_schema
 from argus_cortex.wire import wire_schema as _cortex_wire_schema
 from pydantic import (
     BaseModel,
@@ -1205,9 +1204,10 @@ SpeechCheck = Literal[
 SPEECH_CHECKS: tuple[SpeechCheck, ...] = SpeechCheck.__args__
 
 # Where a clip's transcript came from: a ``<clip>.txt`` beside it, LJSpeech's
-# ``metadata.csv``, or a Common Voice ``*.tsv``, both at the scanned folder's top.
-TranscriptSource = Literal["sidecar", "ljspeech", "common_voice"]
-TranscriptLayout = Literal["auto", "sidecar", "ljspeech", "common_voice"]
+# ``metadata.csv``, a Common Voice ``*.tsv``, or the ``blizzard.tsv`` that
+# ``blizzard-unpack`` writes (#202), each at the scanned folder's top.
+TranscriptSource = Literal["sidecar", "ljspeech", "common_voice", "blizzard"]
+TranscriptLayout = Literal["auto", "sidecar", "ljspeech", "common_voice", "blizzard"]
 
 # Which voice activity detector marks a clip's speech frames (#204): the energy
 # VAD (numpy, no model) or Silero VAD (a pinned ONNX model, on CPU).
@@ -2457,11 +2457,33 @@ WIRE_MODELS: tuple[type[BaseModel], ...] = (
 WIRE_SCHEMA_TITLE = "argus-curator wire contract"
 
 
+def _adjust_wire_schema(schema: dict) -> dict:
+    """Tighten the generated schema where serialization view disagrees with the runtime contract.
+
+    ``target_profile`` is a tagged union at runtime (missing ``modality`` reads as
+    image), but the generated ``oneOf`` matches both branches for ``{}``. ``anyOf``
+    accepts that payload. Provenance's ``cleared`` / ``demo_ready`` are derived:
+    input drops them, so they are not required.
+    """
+    defs = schema.get("$defs", {})
+    prov = defs.get("Provenance")
+    if isinstance(prov, dict) and isinstance(prov.get("required"), list):
+        prov["required"] = [name for name in prov["required"] if name not in {"cleared", "demo_ready"}]
+    for model_name in ("ScanRequest", "ScanSummary"):
+        model = defs.get(model_name)
+        if not isinstance(model, dict):
+            continue
+        profile = model.get("properties", {}).get("target_profile")
+        if isinstance(profile, dict) and "oneOf" in profile:
+            profile["anyOf"] = profile.pop("oneOf")
+    return schema
+
+
 def wire_schema() -> dict:
     """Combined JSON Schema for the curator's wire contract (all WIRE_MODELS)."""
-    return _cortex_wire_schema(WIRE_MODELS, title=WIRE_SCHEMA_TITLE)
+    return _adjust_wire_schema(_cortex_wire_schema(WIRE_MODELS, title=WIRE_SCHEMA_TITLE))
 
 
 def render_wire_schema() -> str:
     """The committed ``schema/curator-wire.schema.json`` text, formatted by argus-cortex."""
-    return _cortex_render_schema(WIRE_MODELS, title=WIRE_SCHEMA_TITLE)
+    return json.dumps(wire_schema(), indent=2, sort_keys=True) + "\n"

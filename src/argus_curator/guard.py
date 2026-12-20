@@ -50,6 +50,7 @@ from argus_cortex.moderation.policies import policy_text as cortex_policy_text
 from argus_curator.guard_context import image_context, parse_kinds
 from argus_curator.guard_judge import GuardJudge, is_no_verdict
 from argus_curator.guard_judge import judge as configured_judge
+from argus_curator.imagedata import ImageData
 from argus_curator.models import GuardConfig, GuardPolicy, GuardResult, ImageResult
 from argus_curator.nsfw import is_exposed
 from argus_curator.remote import check_all, env_value, float_env, peer_base, peer_set, url_env_in_use
@@ -338,7 +339,7 @@ def force_slow(result: ImageResult, mode: str) -> bool:
 
 def check_images(
     results: list[ImageResult],
-    items: list[tuple[str, str, bytes]],
+    items: list[tuple[str, str, ImageData]],
     cfg: GuardConfig,
     progress: Callable[[int, int], None] | None = None,
     on_done: Callable[..., None] | None = None,

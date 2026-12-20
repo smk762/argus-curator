@@ -30,6 +30,7 @@ configures each server once (argus-cortex's `peers`):
 | EraX | `ARGUS_CURATOR_ERAX_URL` | `ARGUS_ERAX_URL` |
 | Watermark detector | `ARGUS_CURATOR_WATERMARK_URL` | `ARGUS_WATERMARK_URL` |
 | SingGuard | `ARGUS_CURATOR_SINGGUARD_URL` | `ARGUS_SINGGUARD_URL` |
+| argus-echo speech-to-text ([speech](speech.md#cer-and-argus-echo)) | `ARGUS_CURATOR_STT_URL` | `ARGUS_WHISPER_URL` |
 | argus-puppet | `ARGUS_CURATOR_PUPPET_URL` | `ARGUS_PUPPET_URL` |
 
 Curator's own variable wins, then the suite-wide one. Each is read from the process environment, then from the

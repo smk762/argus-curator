@@ -168,7 +168,7 @@ def scan(
         "image", "--modality", help="image, or speech to scan the folder's WAV/FLAC clips and transcripts instead"
     ),
     transcripts: str | None = Option(
-        None, "--transcripts", help="Speech: auto (default), sidecar, ljspeech or common_voice"
+        None, "--transcripts", help="Speech: auto (default), sidecar, ljspeech, common_voice or blizzard"
     ),
     mos: bool = Option(False, "--mos", help="Speech: score each passing clip with DNSMOS (see dnsmos-fetch)"),
     dnsmos_model: Path | None = Option(
@@ -1438,6 +1438,7 @@ def _scan_speech(
     from pydantic import ValidationError
 
     from argus_curator import dnsmos as dnsmos_mod
+    from argus_curator import stt as stt_mod
     from argus_curator.models import SpeechConfig, SpeechTargetProfile
     from argus_curator.runtime import ModelUnavailable
     from argus_curator.speech import scan_speech_folder
@@ -1490,7 +1491,7 @@ def _scan_speech(
 
     typer.echo(f"Scanning speech clips in {source} (recursive) ...")
     try:
-        summary = scan_speech_folder(source, profile, cfg)
+        summary = scan_speech_folder(source, profile, cfg, transcriber=stt_mod.client())
     except ModelUnavailable as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc
@@ -1779,6 +1780,28 @@ def embeddings_convert(
 
 
 DEFAULT_SCHEMA_PATH = Path("schema/curator-wire.schema.json")
+
+
+@app.command("blizzard-unpack")
+def blizzard_unpack(
+    source: Path = Argument(..., help="A .parquet shard, or a folder of them, from the Blizzard 2027 datasets"),
+    dest: Path = Argument(..., help="New or empty folder for the clips and blizzard.tsv"),
+) -> None:
+    """Unpack Blizzard Challenge 2027 parquet into clips a speech scan reads.
+
+    Takes NURC (nilc-nlp/nurc_tts) and FalAR-TTS (inesc-id/FalAR-TTS) shards.
+    Then: scan DEST --modality speech. Needs: pip install argus-curator[blizzard]
+    """
+    from argus_curator.blizzard import BlizzardError, unpack
+
+    try:
+        done = unpack(source, dest)
+    except (BlizzardError, OSError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"Unpacked {done.clips} clips -> {dest}")
+    if done.skipped:
+        typer.echo(f"Skipped {done.skipped} rows with no WAV or FLAC audio", err=True)
 
 
 @app.command("dnsmos-fetch")
