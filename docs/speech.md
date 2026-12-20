@@ -42,15 +42,44 @@ Read from inside the scanned folder only (a symlink out of it is ignored):
 | `sidecar` | `<clip>.txt` beside the clip | Up to 64 KB. |
 | `ljspeech` | `metadata.csv` at the top | `id\|text\|normalized`; the normalized text wins. `id` is the clip's stem. |
 | `common_voice` | `validated.tsv`, `train.tsv`, `dev.tsv`, `test.tsv` at the top | `path` matched by stem (convert Common Voice's MP3 to WAV/FLAC first); `client_id`, `accents`, `locale`, `age` and `gender` are carried as `speaker`, `accent`, `language`, `age`, `gender`. |
-| `auto` (default) | a sidecar, else LJSpeech, else Common Voice | |
+| `blizzard` | `blizzard.tsv` at the top | Written by `blizzard-unpack` (below); `path` is matched as is. |
+| `auto` (default) | a sidecar, else LJSpeech, else Common Voice, else Blizzard | |
 
-Common Voice's labels are read whatever the layout, so a sidecar can't hide
+Common Voice's and Blizzard's labels are read whatever the layout, so a sidecar can't hide
 them. A clip whose corpus age label is under 18 (Common Voice's `teens` covers
 13-19 and counts as a whole) is rejected as `corpus_under_18` before it is
 decoded, and no setting turns that off. Nothing estimates age from a voice.
 
-The Blizzard 2027 layout isn't read yet: its data isn't published
-([#202](https://github.com/smk762/argus-curator/issues/202)).
+### Blizzard Challenge 2027
+
+The [training data](https://zenodo.org/records/22208787) is parquet with the
+audio inside, so unpack it first (`pip install argus-curator[blizzard]`):
+
+```bash
+hf download inesc-id/FalAR-TTS --repo-type dataset --local-dir falar
+argus-curator blizzard-unpack falar falar-clips
+argus-curator scan falar-clips --modality speech --speakers
+```
+
+`blizzard-unpack` takes NURC (`nilc-nlp/nurc_tts`, `_24khz`) and FalAR-TTS
+shards, copies each clip's bytes unchanged into `sao_paulo/`, `recife/` or
+`european/`, and writes `blizzard.tsv`. Scan the folder it made, not a
+sub-folder: the table is at its top. NURC shard names must keep their
+`sao_paulo` or `recife` prefix, which is where the accent comes from.
+
+The labels are only as good as the source:
+
+- **NURC speakers** are named within one recording, so someone in two
+  recordings reads as two speakers, and a split on labels alone can put them in
+  both parts. Scan with `--speakers` so the split also groups by voice.
+- **NURC ages and genders** describe the recording (`II e II`: two informants
+  of 36 to 55), and its interviewers have none. A gender naming two people is
+  dropped.
+- **Empty audio:** in the one Recife shard checked (`recife-00015-of-00181`,
+  2026-12-20), 537 of 1,107 clips are a WAV header with no samples. A scan
+  rejects them as `unreadable`.
+- **Licence:** FalAR-TTS declares CC BY 4.0. Neither the NURC repositories nor
+  the data paper states one, so get it from the organisers before exporting.
 
 ## Checks
 

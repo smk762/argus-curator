@@ -29,7 +29,7 @@ import os
 from collections.abc import Callable
 from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from typing import Any, Generic, TypeVar
+from typing import Any
 
 import structlog
 from argus_cortex import settings as suite_settings
@@ -96,11 +96,8 @@ def peer_set(peer: str, url_env: str) -> bool:
         return True
 
 
-C = TypeVar("C")
-
-
 @dataclass(frozen=True)
-class RemoteService(Generic[C]):
+class RemoteService[C]:
     """One remote server's environment configuration and the client built from it.
 
     *make_client* takes ``(base_url, timeout)`` and raises

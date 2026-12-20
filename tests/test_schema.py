@@ -179,3 +179,49 @@ def test_a_face_sent_with_its_cache_only_readings_still_has_every_required_field
 
     assert "readings" not in sent
     assert _missing_required(sent, defs["FaceDetection"], defs) == []
+
+
+def _schema_matches(value: object, schema: dict, defs: dict) -> bool:
+    """Whether *value* validates against *schema* (oneOf means exactly one branch)."""
+    if "$ref" in schema:
+        return _schema_matches(value, defs[schema["$ref"].rsplit("/", 1)[-1]], defs)
+    if "oneOf" in schema:
+        return sum(1 for branch in schema["oneOf"] if _schema_matches(value, branch, defs)) == 1
+    if "anyOf" in schema:
+        return any(_schema_matches(value, branch, defs) for branch in schema["anyOf"])
+    if not _type_matches(value, schema, defs):
+        return False
+    if isinstance(value, dict) and (schema.get("type") == "object" or "properties" in schema):
+        if any(name not in value for name in schema.get("required", [])):
+            return False
+        for name, item in value.items():
+            prop = schema.get("properties", {}).get(name)
+            if prop is None:
+                if schema.get("additionalProperties") is False:
+                    return False
+                continue
+            if not _schema_matches(item, prop, defs):
+                return False
+        return True
+    if "const" in schema and value != schema["const"]:
+        return False
+    return "enum" not in schema or value in schema["enum"]
+
+
+def test_a_scan_profile_without_modality_matches_exactly_one_schema_branch() -> None:
+    defs = wire_schema()["$defs"]
+    profile = defs["ScanRequest"]["properties"]["target_profile"]
+    assert _schema_matches({}, profile, defs)
+    assert _schema_matches({"modality": "image"}, profile, defs)
+    assert _schema_matches({"modality": "speech"}, profile, defs)
+    summary_profile = defs["ScanSummary"]["properties"]["target_profile"]
+    assert _schema_matches({}, summary_profile, defs)
+
+
+def test_provenance_input_does_not_require_the_derived_fields() -> None:
+    defs = wire_schema()["$defs"]
+    required = defs["Provenance"]["required"]
+    assert "cleared" not in required and "demo_ready" not in required
+    assert _schema_matches({"kind": "personal", "source": "me"}, defs["Provenance"], defs)
+    dumped = {"kind": "personal", "source": "me", "cleared": False, "demo_ready": False}
+    assert _schema_matches(dumped, defs["Provenance"], defs)
