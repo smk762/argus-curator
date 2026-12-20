@@ -40,7 +40,7 @@ import urllib.error
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import Any, TypeVar, get_args
+from typing import Any, get_args
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import structlog
@@ -119,7 +119,6 @@ class Posed:
     result: dict[str, Any] = field(repr=False)
 
 
-_M = TypeVar("_M", bound=BaseModel)
 _KNOWN = {"stance": _STANCES, "arms": _ARMS, "facing": _FACINGS}
 
 
@@ -134,7 +133,7 @@ def _labels(labels: PoseLabels | None) -> BodyPoseLabels | None:
     return None if labels is None else BodyPoseLabels(**labels.model_dump())
 
 
-def _validated(model: type[_M], payload: dict[str, Any], what: str) -> _M:
+def _validated[M: BaseModel](model: type[M], payload: dict[str, Any], what: str) -> M:
     """*payload* as cortex's *model*, or :class:`PoseCheckFailed` naming where and what, never the values."""
     try:
         return model.model_validate(payload)

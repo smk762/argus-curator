@@ -841,6 +841,20 @@ def test_upload_filename_sanitized_to_basename(upload_setup: tuple[TestClient, P
     assert not (root.parent / "sneaky.png").exists()
 
 
+def test_upload_backslash_filename_sanitized_to_basename(upload_setup: tuple[TestClient, Path]) -> None:
+    client, root = upload_setup
+    resp = client.post(
+        "/upload",
+        data={"folder": "uploads"},
+        files=[("files", ("..\\..\\sneaky.png", _png_bytes(), "image/png"))],
+    )
+    assert resp.status_code == 200
+    assert resp.json()["saved"] == 1
+    assert (root / "uploads" / "sneaky.png").is_file()
+    assert not (root / "uploads" / "..\\..\\sneaky.png").exists()
+    assert not (root.parent / "sneaky.png").exists()
+
+
 def test_upload_skips_non_images(upload_setup: tuple[TestClient, Path]) -> None:
     client, root = upload_setup
     resp = client.post(
@@ -942,6 +956,13 @@ def test_scan_folder_traversal_blocked(contained: tuple[TestClient, Path]) -> No
             assert "escapes the mount root" in resp.json()["detail"], (endpoint, folder)
 
 
+def test_scan_folder_backslash_is_refused(contained: tuple[TestClient, Path]) -> None:
+    client, _exports = contained
+    resp = client.post("/scan/folder", json={"folder": "personA\\s1", "faces": {"enabled": False}})
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "invalid path"
+
+
 def test_scan_accepts_absolute_path_inside_root(contained: tuple[TestClient, Path], dataset: Path) -> None:
     """UIs may echo back /folders abs_path values — allowed iff inside the root."""
     client, _exports = contained
@@ -991,9 +1012,16 @@ def test_export_move_allowed_with_flag(dataset: Path, tmp_path: Path) -> None:
     client = TestClient(app)
     assert client.get("/health").json()["allow_move"] is True
     scan_id = client.post("/scan/folder", json={"folder": "", "faces": {"enabled": False}}).json()["scan_id"]
+    sources = sorted(p.relative_to(dataset).as_posix() for p in dataset.rglob("*") if p.is_file())
     resp = client.post("/export", json={"scan_id": scan_id, "dest": "out", "mode": "move", "min_score": 0.0})
     assert resp.status_code == 200
-    assert resp.json()["copied"] >= 1
+    body = resp.json()
+    assert body["copied"] >= 1
+    assert body["exported_paths"]
+    for rel, exported in body["exported_paths"].items():
+        assert (exports / "out" / exported).is_file()
+        assert not (dataset / rel).exists()
+    assert sources
 
 
 def _move_client(dataset: Path, tmp_path: Path) -> tuple[TestClient, Path]:
@@ -1347,6 +1375,47 @@ def test_a_rebound_host_cannot_read_scans_images_or_folders(dataset: Path, tmp_p
         trusted_hosts=["rebind.example"],
     )
     assert TestClient(named, base_url="http://rebind.example").get("/health").status_code == 200
+
+
+def test_a_rebound_host_is_refused_on_websocket_and_unknown_scopes() -> None:
+    """The Host guard covers every scope except lifespan, including a future WebSocket."""
+    import asyncio
+
+    from argus_curator.server.app import _HostGuard
+
+    reached: list[str] = []
+
+    async def inner(scope: dict, receive: object, send: object) -> None:
+        reached.append(str(scope.get("type")))
+
+    guard = _HostGuard(inner, trusted=set())
+
+    async def run(scope: dict) -> list[dict]:
+        sent: list[dict] = []
+
+        async def receive() -> dict:
+            return {"type": "websocket.connect"}
+
+        async def send(message: dict) -> None:
+            sent.append(message)
+
+        await guard(scope, receive, send)
+        return sent
+
+    closed = asyncio.run(run({"type": "websocket", "headers": [(b"host", b"rebind.example")]}))
+    assert closed == [{"type": "websocket.close", "code": 4403, "reason": "untrusted Host"}]
+    assert reached == []
+
+    asyncio.run(run({"type": "websocket", "headers": [(b"host", b"127.0.0.1")]}))
+    assert reached == ["websocket"]
+
+    reached.clear()
+    asyncio.run(run({"type": "lifespan"}))
+    assert reached == ["lifespan"]
+
+    reached.clear()
+    asyncio.run(run({"type": "other", "headers": [(b"host", b"127.0.0.1")]}))
+    assert reached == []
 
 
 def test_upload_from_a_trusted_host_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

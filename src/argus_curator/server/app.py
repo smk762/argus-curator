@@ -52,6 +52,7 @@ try:
     # behind its own [server] extra, so a stale cortex fails here too and must get the
     # same actionable message rather than a bare ModuleNotFoundError naming a package
     # the user never installed directly.
+    from argus_cortex.fs import PathRefused, safe_basename, safe_join
     from argus_cortex.gpu import aregistered
     from argus_cortex.limits import BadInput, TooLarge, read_body, read_upload
     from argus_cortex.net import UrlRefused, check_url
@@ -275,16 +276,21 @@ def _detectors() -> dict[str, bool | list[str] | str | None]:
 
 def _resolve_within(root: Path, rel: str) -> Path:
     """Resolve ``rel`` under ``root`` and refuse path traversal escapes."""
+    # Empty names the root itself (scan/list the mount). Absolute paths inside
+    # the root stay allowed: UIs echo ``/folders`` abs_path values back.
     try:
-        candidate = (root / rel).resolve()
-        root_resolved = root.resolve()
+        if rel == "":
+            return root.resolve()
+        return safe_join(root, rel, allow_root=True, allow_absolute=True, label="path")
+    except PathRefused as exc:
+        why = str(exc)
+        if "outside" in why or "root itself" in why:
+            raise HTTPException(status_code=400, detail="path escapes the mount root") from exc
+        raise HTTPException(status_code=400, detail="invalid path") from exc
     except (ValueError, OSError) as exc:
         # e.g. an embedded NUL byte — a malformed path is a client error, not a
         # 500 with a traceback from the security-critical resolve step.
         raise HTTPException(status_code=400, detail="invalid path") from exc
-    if root_resolved not in candidate.parents and candidate != root_resolved:
-        raise HTTPException(status_code=400, detail="path escapes the mount root")
-    return candidate
 
 
 def _is_within(root: Path, candidate: Path) -> bool:
@@ -653,12 +659,21 @@ class _HostGuard:
         self.trusted = trusted
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope.get("type") == "http":
-            host = Headers(scope=scope).get("host")
-            name = _request_hostname(host) if host else None
-            if name is None or (name not in self.trusted and not _host_rebind_proof(name)):
-                await JSONResponse({"detail": "untrusted Host"}, status_code=403)(scope, receive, send)
+        kind = scope.get("type")
+        if kind == "lifespan":
+            await self.app(scope, receive, send)
+            return
+        if kind not in ("http", "websocket"):
+            # Fail closed: an unknown scope is not a free pass around the Host check.
+            return
+        host = Headers(scope=scope).get("host")
+        name = _request_hostname(host) if host else None
+        if name is None or (name not in self.trusted and not _host_rebind_proof(name)):
+            if kind == "websocket":
+                await send({"type": "websocket.close", "code": 4403, "reason": "untrusted Host"})
                 return
+            await JSONResponse({"detail": "untrusted Host"}, status_code=403)(scope, receive, send)
+            return
         await self.app(scope, receive, send)
 
 
@@ -1636,13 +1651,16 @@ def create_app(
         skipped: list[str] = []
         errors: list[dict[str, str]] = []
         for item in files:
-            name = Path(item.filename or "").name  # basename only — no client-supplied paths
-            if not name:
+            try:
+                name = safe_basename(item.filename or "")  # one safe segment; ``\\`` is a separator too
+            except PathRefused:
                 errors.append({"name": item.filename or "", "detail": "missing filename"})
                 continue
             if Path(name).suffix.lower() not in SUPPORTED_EXTS:
                 skipped.append(name)
                 continue
+            # ``name`` is already one safe segment. Join without resolving: a dangling
+            # symlink at dest must stay visible to the is_symlink skip below.
             dest = target / name
             # is_symlink too: exists() follows a link, so a dangling one reads as free.
             if dest.exists() or dest.is_symlink():

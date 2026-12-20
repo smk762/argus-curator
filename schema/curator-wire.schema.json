@@ -517,7 +517,8 @@
               "enum": [
                 "sidecar",
                 "ljspeech",
-                "common_voice"
+                "common_voice",
+                "blizzard"
               ],
               "type": "string"
             },
@@ -4318,9 +4319,7 @@
       },
       "required": [
         "kind",
-        "source",
-        "cleared",
-        "demo_ready"
+        "source"
       ],
       "title": "Provenance",
       "type": "object"
@@ -4489,7 +4488,7 @@
           "$ref": "#/$defs/SpeechConfig"
         },
         "target_profile": {
-          "oneOf": [
+          "anyOf": [
             {
               "$ref": "#/$defs/TargetProfile"
             },
@@ -4747,7 +4746,7 @@
           "default": null
         },
         "target_profile": {
-          "oneOf": [
+          "anyOf": [
             {
               "$ref": "#/$defs/TargetProfile"
             },
@@ -5916,7 +5915,8 @@
             "auto",
             "sidecar",
             "ljspeech",
-            "common_voice"
+            "common_voice",
+            "blizzard"
           ],
           "title": "Transcripts",
           "type": "string"
