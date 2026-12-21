@@ -1587,9 +1587,11 @@ def create_app(
         summary = store.load(scan_id) if scan_id else None
         if scan_id and summary is None:
             raise HTTPException(status_code=404, detail=f"unknown scan_id: {scan_id}")
-        target = _image_file(path, scan_id, _scan_root_or_400(summary) if summary else None)
+        root = _scan_root_or_400(summary) if summary else None
+        target = _image_file(path, scan_id, root)
         # A row's face boxes are of the frame the scan saw, so a viewer's thumbnail has to be that frame too.
-        box = next((r.crop for r in summary.results if r.rel_path == path), None) if summary else None
+        canonical = target.relative_to(root.resolve()).as_posix() if root is not None else path
+        box = next((r.crop for r in summary.results if r.rel_path == canonical), None) if summary else None
         # An under-18 exposed frame is blurred here, not only by the viewer, so the
         # bytes /thumb sends are never the unblurred frame.
         blur = await asyncio.to_thread(minor_block.blocked, target)

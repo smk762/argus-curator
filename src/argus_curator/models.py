@@ -734,8 +734,10 @@ class CropBox(BaseModel):
 
     Recorded beside a source as ``<image>.crop.json`` (``{"left": .., "top": ..,
     "right": .., "bottom": ..}``) or passed inline in :class:`CropConfig`. A box
-    must lie inside the frame and be non-empty; one that does not makes the
-    image a ``crop:`` reject rather than letting it through uncropped.
+    must lie inside the frame and be non-empty (``right > left`` and ``bottom > top``);
+    JSON Schema cannot compare sibling fields, so validators and scanners enforce
+    the non-empty rule and make a box that breaks it a ``crop:invalid`` reject
+    rather than letting it through uncropped.
     """
 
     left: int = Field(ge=0)

@@ -160,7 +160,7 @@ $ argus-curator scan [OPTIONS] {source}
 * `--guard-policies <str>`: Which policies&#x27; verdicts --guard-unsafe/--guard-rules read, comma-separated; any failing drops (default: the official one)
 * `--guard-unsafe`: Drop images SingGuard judged unsafe, under any rule
 * `--guard-rules <str>`: Drop images where one of these SingGuard rules fired, comma-separated (e.g. A,C)
-* `--drop-nsfw`: Reject images NudeNet reads as exposed (&gt;= 0.2) before scenes, garments and SingGuard
+* `--drop-nsfw`: Reject images NudeNet reads as exposed (fixed &gt;= 0.2 threshold; ignores --nsfw-threshold/--nsfw-label) before scenes, garments and SingGuard (needs NudeNet / --nudenet-url)
 * `--drop-no-face`: Reject images with no face before scenes, garments and SingGuard (needs --faces)
 * `--drop-no-age`: Reject images with no MiVOLO, body-only or set age before scenes, garments and SingGuard (needs --mivolo)
 * `--drop-junk`: Reject images whose zero-shot junk probability reaches --junk-threshold, before SingGuard (needs --embeddings)

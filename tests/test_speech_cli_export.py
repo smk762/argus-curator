@@ -235,3 +235,40 @@ def test_speech_export_flags_need_the_speech_modality(tmp_path: Path, flags: lis
     result = CliRunner().invoke(app, ["scan", str(tmp_path), "--copy-to", str(tmp_path / "out"), *flags])
     assert result.exit_code == 2 and "need --modality speech" in result.output
     assert not (tmp_path / "out").exists()
+
+
+def test_verbose_speech_scan_handles_missing_language_confidence(
+    tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from argus_curator import speech as speech_mod
+    from argus_curator.models import ClipResult, FaceConfig, ScanConfig, ScanSummary, SpeechTargetProfile
+
+    summary = ScanSummary(
+        scan_id="lid-test",
+        folder=str(tmp_path),
+        target_profile=SpeechTargetProfile(),
+        config=ScanConfig(),
+        faces_config=FaceConfig(enabled=False),
+        total=1,
+        passed=1,
+        rejected=0,
+        duplicates=0,
+        similar_clusters=0,
+        language_mismatches=1,
+        clips=[
+            ClipResult(
+                rel_path="a.wav",
+                abs_path=str(tmp_path / "a.wav"),
+                passed=True,
+                score=0.9,
+                language="pt",
+                language_predicted="en",
+                language_confidence=None,
+                language_mismatch=True,
+            )
+        ],
+    )
+    monkeypatch.setattr(speech_mod, "scan_speech_folder", lambda *_a, **_k: summary)
+    result = _run(tmp_path, "--verbose")
+    assert result.exit_code == 0, result.output
+    assert "language=pt?en" in result.output
