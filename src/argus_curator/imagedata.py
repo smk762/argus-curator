@@ -11,11 +11,12 @@ rejected row.
 
 from __future__ import annotations
 
-import hashlib
 import os
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+
+from argus_cortex.hashing import sha256_hex
 
 __all__ = ["FileData", "ImageData", "SourceChanged", "load", "sha256_of"]
 
@@ -44,7 +45,7 @@ class FileData:
     @classmethod
     def open(cls, path: str) -> FileData:
         """Pin the content *path* holds now (raises ``OSError`` when it cannot be read)."""
-        return cls(path, hashlib.sha256(_read(path)).hexdigest())
+        return cls(path, sha256_hex(_read(path)))
 
     def then(self, transform: Callable[[bytes], bytes]) -> FileData:
         return replace(self, transforms=(*self.transforms, transform))
@@ -55,7 +56,7 @@ class FileData:
         except OSError as exc:
             self.changed.set()
             raise SourceChanged(f"cannot read the file again: {exc.strerror}") from exc
-        if hashlib.sha256(data).hexdigest() != self.sha256:
+        if sha256_hex(data) != self.sha256:
             self.changed.set()
             raise SourceChanged("the file changed during the scan")
         for transform in self.transforms:
@@ -75,4 +76,4 @@ def sha256_of(data: ImageData) -> str:
     """The digest of *data* as collected, without reading an uncropped file again."""
     if isinstance(data, FileData) and not data.transforms:
         return data.sha256
-    return hashlib.sha256(load(data)).hexdigest()
+    return sha256_hex(load(data))
