@@ -72,11 +72,11 @@ _JSON_TYPES: dict[str, tuple[type, ...]] = {
 
 def _type_matches(value: object, schema: dict, defs: dict) -> bool:
     """Whether *value* is of the type *schema* declares; a schema that declares none matches."""
-    if "$ref" in schema:
-        return _type_matches(value, defs[schema["$ref"].rsplit("/", 1)[-1]], defs)
+    if "$ref" in schema and not _type_matches(value, defs[schema["$ref"].rsplit("/", 1)[-1]], defs):
+        return False
     for key in ("anyOf", "oneOf"):
-        if key in schema:
-            return any(_type_matches(value, b, defs) for b in schema[key])
+        if key in schema and not any(_type_matches(value, b, defs) for b in schema[key]):
+            return False
     declared = schema.get("type")
     if declared is None:
         return True
@@ -183,15 +183,20 @@ def test_a_face_sent_with_its_cache_only_readings_still_has_every_required_field
 
 def _schema_matches(value: object, schema: dict, defs: dict) -> bool:
     """Whether *value* validates against *schema* (oneOf means exactly one branch)."""
-    if "$ref" in schema:
-        return _schema_matches(value, defs[schema["$ref"].rsplit("/", 1)[-1]], defs)
-    if "oneOf" in schema:
-        return sum(1 for branch in schema["oneOf"] if _schema_matches(value, branch, defs)) == 1
-    if "anyOf" in schema:
-        return any(_schema_matches(value, branch, defs) for branch in schema["anyOf"])
+    if "$ref" in schema and not _schema_matches(value, defs[schema["$ref"].rsplit("/", 1)[-1]], defs):
+        return False
+    if "oneOf" in schema and sum(1 for branch in schema["oneOf"] if _schema_matches(value, branch, defs)) != 1:
+        return False
+    if "anyOf" in schema and not any(_schema_matches(value, branch, defs) for branch in schema["anyOf"]):
+        return False
     if not _type_matches(value, schema, defs):
         return False
-    if isinstance(value, dict) and (schema.get("type") == "object" or "properties" in schema):
+    if isinstance(value, dict) and (
+        schema.get("type") == "object"
+        or "properties" in schema
+        or "required" in schema
+        or "additionalProperties" in schema
+    ):
         if any(name not in value for name in schema.get("required", [])):
             return False
         for name, item in value.items():
@@ -202,7 +207,6 @@ def _schema_matches(value: object, schema: dict, defs: dict) -> bool:
                 continue
             if not _schema_matches(item, prop, defs):
                 return False
-        return True
     if "const" in schema and value != schema["const"]:
         return False
     return "enum" not in schema or value in schema["enum"]
@@ -225,3 +229,14 @@ def test_provenance_input_does_not_require_the_derived_fields() -> None:
     assert _schema_matches({"kind": "personal", "source": "me"}, defs["Provenance"], defs)
     dumped = {"kind": "personal", "source": "me", "cleared": False, "demo_ready": False}
     assert _schema_matches(dumped, defs["Provenance"], defs)
+
+
+def test_schema_matches_checks_sibling_constraints_with_combinators() -> None:
+    defs = {"Str": {"type": "string"}}
+    assert _schema_matches("a", {"$ref": "#/$defs/Str", "const": "a"}, defs)
+    assert not _schema_matches("b", {"$ref": "#/$defs/Str", "const": "a"}, defs)
+    assert _schema_matches("a", {"type": "string", "anyOf": [{"const": "a"}, {"const": 1}]}, defs)
+    assert not _schema_matches(1, {"type": "string", "anyOf": [{"const": "a"}, {"const": 1}]}, defs)
+    one_of = {"type": "object", "required": ["id"], "oneOf": [{"required": ["a"]}, {"required": ["b"]}]}
+    assert _schema_matches({"id": 1, "a": 2}, one_of, defs)
+    assert not _schema_matches({"a": 2}, one_of, defs)

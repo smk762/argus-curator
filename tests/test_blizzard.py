@@ -120,3 +120,43 @@ def test_a_row_without_wav_or_flac_audio_is_skipped(tmp_path: Path) -> None:
     shard = _shard(tmp_path / "train-0.parquet", [_falar("a.wav", b"ID3not-a-wav")])
     done = unpack(shard, tmp_path / "clips")
     assert (done.clips, done.skipped) == (0, 1)
+
+
+def test_unpack_opens_and_closes_one_parquet_shard_at_a_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "parquet"
+    for i in range(3):
+        _shard(source / f"train-{i}.parquet", [_falar(f"c{i}.wav", _wav(tmp_path, i))])
+
+    real_pf = pq.ParquetFile
+    state = {"open_now": 0, "peak_open": 0, "opened": 0, "closed": 0}
+
+    class _TrackedParquetFile:
+        def __init__(self, path: Any, *args: Any, **kwargs: Any) -> None:
+            self._inner = real_pf(path, *args, **kwargs)
+            self._closed = False
+            state["opened"] += 1
+            state["open_now"] += 1
+            state["peak_open"] = max(state["peak_open"], state["open_now"])
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._inner, name)
+
+        def __enter__(self) -> _TrackedParquetFile:
+            self._inner.__enter__()
+            return self
+
+        def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
+            self.close()
+            return None
+
+        def close(self) -> None:
+            if not self._closed:
+                self._closed = True
+                state["open_now"] -= 1
+                state["closed"] += 1
+                self._inner.close()
+
+    monkeypatch.setattr(pq, "ParquetFile", _TrackedParquetFile)
+    done = unpack(source, tmp_path / "clips")
+    assert (done.clips, done.skipped) == (3, 0)
+    assert state == {"open_now": 0, "peak_open": 1, "opened": 3, "closed": 3}

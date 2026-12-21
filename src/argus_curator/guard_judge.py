@@ -104,7 +104,10 @@ def self_hosted(url: str) -> bool:
     Shorthand literals the HTTP client accepts (``127.1``, ``10.1``, ``0x7f.0.0.1``) are classified as the
     address ``inet_aton`` gives them, not as public DNS names.
     """
-    host = (urlsplit(url).hostname or "").rstrip(".").lower()
+    try:
+        host = (urlsplit(url).hostname or "").rstrip(".").lower()
+    except ValueError:
+        return False
     if not host:
         return False
     address = _literal_address(host)
@@ -132,7 +135,10 @@ def base_url() -> str | None:
     base = peer_base(PEER, URL_ENV)
     if base is None:
         return None
-    parts = urlsplit(base)
+    try:
+        parts = urlsplit(base)
+    except ValueError:
+        raise ModelUnavailable(f"{url_env_in_use(PEER, URL_ENV)} must be an http(s) URL") from None
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise ModelUnavailable(f"{url_env_in_use(PEER, URL_ENV)} must be an http(s) URL")
     if not self_hosted(base):

@@ -304,10 +304,21 @@ def test_a_bad_folder_or_a_running_scan_is_refused_without_calling_the_detector(
 def test_a_scan_not_asking_for_detection_ignores_a_down_detector(
     folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    def no_call(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("the detector was called")
+
     monkeypatch.setenv(watermarks.URL_ENV, _closed_port())
+    monkeypatch.setattr(watermarks.WatermarkClient, "unreachable", no_call)
+    monkeypatch.setattr(watermarks, "detect_all", no_call)
     client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(folder)))
     r = client.post("/scan/folder", json={"folder": "", "faces": {"enabled": False}, "nsfw": {"enabled": False}})
-    assert r.status_code == 200
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["total"] > 0
+    assert body["passed"] == body["total"]
+    assert body["rejected"] == 0
+    assert body["reject_reasons"] == {}
+    assert all(row["passed"] and row["crop"] is None and not row["watermarks"] for row in body["results"])
 
 
 def test_cli_refuses_detection_while_the_detector_is_down(folder: Path) -> None:
