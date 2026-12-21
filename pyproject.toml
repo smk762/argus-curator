@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Image and speech curation and moderation: quality scoring, near-duplicate dedup, face clustering, and apparent-age, scene and garment tagging with auditable filters; standalone or as LoRA and voice data prep"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 authors = [{ name = "smk762" }]
 keywords = [
     "curation", "dataset", "lora", "training", "diffusion",
@@ -21,7 +21,6 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Scientific/Engineering :: Image Recognition",
@@ -34,10 +33,10 @@ dependencies = [
     "pydantic>=2.7",
     "structlog>=24.0",
     # The NudeNet / SingGuard clients and their result types (argus_cortex.moderation),
-    # shared across the suite. Its base install is pydantic-only. The <0.21 cap is
+    # shared across the suite. Its base install is pydantic-only. The <0.23 cap is
     # deliberate: argus-cortex is pre-1.0, where a minor bump carries no
     # compatibility guarantee.
-    "argus-cortex>=0.20.0,<0.21",
+    "argus-cortex>=0.23.0,<0.24",
 ]
 
 [project.optional-dependencies]
@@ -59,13 +58,13 @@ server = [
     "certifi>=2026.10.19",
     # [remote,yaml]: the argus-iris broker client and gpu-tenant.yaml. /health builds the
     # GPU coordinator, so a CPU server with ARGUS_GPU_BROKER_URL set needs them too.
-    "argus-cortex[server,remote,yaml]>=0.20.0,<0.21",
+    "argus-cortex[server,remote,yaml]>=0.23.0,<0.24",
 ]
 cli = ["typer>=0.12", "rich>=13.0"]
 gpu = [
     # NVML, for the shared GPU lease's free-VRAM wait (argus_cortex.gpu); httpx and
     # PyYAML for the argus-iris broker client and gpu-tenant.yaml (argus_cortex.gpu_broker).
-    "argus-cortex[gpu,remote,yaml]>=0.20.0,<0.21",
+    "argus-cortex[gpu,remote,yaml]>=0.23.0,<0.24",
     "insightface>=2.1,<3",
     # insightface's face alignment calls SimilarityTransform.estimate, which
     # scikit-image removes in 2.2.
@@ -124,7 +123,9 @@ lid-convert = [
 # Speech scans (#186): WAV/FLAC decoding through argus_cortex.limits.open_audio
 # (soundfile, which bundles libsndfile), and onnxruntime for the optional DNSMOS
 # score (`argus-curator dnsmos-fetch`). Everything else is numpy.
-speech = ["argus-cortex[audio]>=0.20.0,<0.21", "onnxruntime>=1.16"]
+speech = ["argus-cortex[audio]>=0.23.0,<0.24", "onnxruntime>=1.16"]
+# `argus-curator blizzard-unpack` reads the Blizzard 2027 parquet (#202); the scan itself does not.
+blizzard = ["pyarrow>=15"]
 # Composed from the extras above rather than hand-duplicating them, so a new
 # member of `server`/`cli`/`faces` cannot silently go missing from `all`.
 all = ["argus-curator[server,cli,faces,speech]"]
@@ -135,11 +136,13 @@ dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "hypothesis>=6.100",
+    # The blizzard-unpack tests write and read real parquet.
+    "pyarrow>=15",
     "ruff>=0.5",
     "httpx>=0.27",
     "httpx2>=2.7",
     "certifi>=2026.10.19",
-    "argus-cortex[audio]>=0.20.0,<0.21",
+    "argus-cortex[audio]>=0.23.0,<0.24",
 ]
 
 [project.scripts]
@@ -168,7 +171,7 @@ testpaths = ["tests"]
 filterwarnings = ["ignore::DeprecationWarning"]
 
 [tool.ruff]
-target-version = "py311"
+target-version = "py312"
 line-length = 120
 
 [tool.ruff.lint]

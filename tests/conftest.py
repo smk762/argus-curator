@@ -69,6 +69,8 @@ _CONFIG_ENV = (
     "ARGUS_CURATOR_WATERMARK_WORKERS",
     # The body-pose stage is opt-out like NudeNet: a puppet URL in the shell would turn it on.
     "ARGUS_CURATOR_PUPPET_URL",
+    "ARGUS_CURATOR_STT_URL",
+    "ARGUS_CURATOR_STT_TIMEOUT",
     "ARGUS_CURATOR_PUPPET_TIMEOUT",
     "ARGUS_CURATOR_PUPPET_WORKERS",
     "ARGUS_CURATOR_PUPPET_MAX_SET",
@@ -89,6 +91,7 @@ _CONFIG_ENV = (
     "ARGUS_WATERMARK_URL",
     "ARGUS_SINGGUARD_URL",
     "ARGUS_PUPPET_URL",
+    "ARGUS_WHISPER_URL",
     # Service tokens (cortex ADR-0012): curator's own would close the write routes under test, and a peer's
     # would be sent to the fakes. Tests set them explicitly.
     "ARGUS_CURATOR_API_TOKEN",

@@ -29,13 +29,14 @@ import os
 from collections.abc import Callable
 from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from typing import Any, Generic, TypeVar
+from typing import Any
 
 import structlog
 from argus_cortex import settings as suite_settings
 from argus_cortex.moderation import ModerationConfigError
 from argus_cortex.peers import PeerRefused, peer_env, peer_url
 
+from argus_curator.imagedata import ImageData, SourceChanged, load
 from argus_curator.models import ImageResult
 from argus_curator.runtime import ModelUnavailable, ScanCancelled
 
@@ -96,11 +97,8 @@ def peer_set(peer: str, url_env: str) -> bool:
         return True
 
 
-C = TypeVar("C")
-
-
 @dataclass(frozen=True)
-class RemoteService(Generic[C]):
+class RemoteService[C]:
     """One remote server's environment configuration and the client built from it.
 
     *make_client* takes ``(base_url, timeout)`` and raises
@@ -141,7 +139,7 @@ class RemoteService(Generic[C]):
 
 def check_all(
     results: list[ImageResult],
-    items: list[tuple[str, str, bytes]],
+    items: list[tuple[str, str, ImageData]],
     check: Callable[[bytes, str], Any],
     field: str,
     workers: int,
@@ -166,7 +164,11 @@ def check_all(
     if progress is not None:
         progress(0, total)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        futures = {pool.submit(check, data_by_rel[r.rel_path], r.rel_path): r for r in pending}
+
+        def run(data: ImageData, rel: str) -> Any:
+            return check(load(data), rel)
+
+        futures = {pool.submit(run, data_by_rel[r.rel_path], r.rel_path): r for r in pending}
         try:
             for fut in as_completed(futures):
                 r = futures[fut]
@@ -179,6 +181,8 @@ def check_all(
                     succeeded += 1
                 except CancelledError:
                     pass  # given up on below; the image stays unchecked
+                except SourceChanged as exc:  # says nothing about the server
+                    logger.warning("remote_check_source_changed", check=field, rel_path=r.rel_path, error=str(exc))
                 except Exception as exc:  # one bad image must not fail the whole scan
                     failed += 1
                     logger.warning("remote_check_failed", check=field, rel_path=r.rel_path, error=str(exc))

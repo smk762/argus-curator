@@ -1,6 +1,6 @@
 """Transcripts and corpus labels for a speech scan (#186).
 
-A clip's transcript comes from one of three layouts, each read from inside the
+A clip's transcript comes from one of four layouts, each read from inside the
 scanned folder only (a file whose resolved path leaves it is ignored, as the
 scan's own clips are):
 
@@ -15,9 +15,11 @@ scan's own clips are):
   and ``client_id``, ``accents`` (or ``accent``), ``locale``, ``age`` and
   ``gender`` are carried through verbatim. ``invalidated.tsv`` and ``other.tsv`` are never read.
 
-A corpus maps clips by file stem, so two clips sharing a stem in different
-sub-folders both take the row. The Blizzard 2027 layout is not read yet: its
-data is not published (#202).
+* **blizzard**: ``blizzard.tsv`` at the folder's top, as ``argus-curator
+  blizzard-unpack`` writes it from the Blizzard 2027 parquet (:mod:`argus_curator.blizzard`).
+
+LJSpeech and Common Voice map clips by file stem, so two clips sharing a stem in
+different sub-folders both take the row. ``blizzard.tsv`` maps them by path.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from pathlib import Path, PurePosixPath
 
 import structlog
 
+from argus_curator.blizzard import METADATA_FILE as BLIZZARD_FILE
 from argus_curator.models import TranscriptLayout, TranscriptSource
 
 logger = structlog.get_logger()
@@ -164,6 +167,30 @@ def _common_voice(root: Path, stems: set[str]) -> dict[str, Transcript]:
     return found
 
 
+def _blizzard(root: Path, rels: set[str]) -> dict[str, Transcript]:
+    path = _inside(root, root / BLIZZARD_FILE)
+    if path is None:
+        return {}
+    found: dict[str, Transcript] = {}
+    try:
+        for row in _rows(path):
+            rel = (row.get("path") or "").strip()
+            if rel not in rels:
+                continue
+            found[rel] = Transcript(
+                _clean(row.get("sentence")) or "",
+                "blizzard",
+                speaker=_clean(row.get("speaker")),
+                accent=_clean(row.get("accent")),
+                language=_clean(row.get("language")),
+                age=_clean(row.get("age")),
+                gender=_clean(row.get("gender")),
+            )
+    except (OSError, csv.Error) as exc:
+        logger.warning("speech_metadata_read_error", file=BLIZZARD_FILE, error=str(exc))
+    return found
+
+
 def load_transcripts(root: Path, rel_paths: list[str], layout: TranscriptLayout = "auto") -> dict[str, Transcript]:
     """Each clip's :class:`Transcript` by ``rel_path``, from *layout* (see the module docstring)."""
     stem_of = {rel: PurePosixPath(rel).stem for rel in rel_paths}
@@ -171,11 +198,12 @@ def load_transcripts(root: Path, rel_paths: list[str], layout: TranscriptLayout 
     corpora: list[dict[str, Transcript]] = []
     if layout in ("auto", "ljspeech"):
         corpora.append(_ljspeech(root, stems))
-    # Common Voice's labels are read whatever the layout: a sidecar transcript
+    # A corpus's labels are read whatever the layout: a sidecar transcript
     # must not hide the corpus marking a speaker as under 18.
     voice = _common_voice(root, stems)
     if layout in ("auto", "common_voice"):
         corpora.append(voice)
+    blizzard = _blizzard(root, set(rel_paths))
     out: dict[str, Transcript] = {}
     for rel in rel_paths:
         found = _sidecar(root, rel) if layout in ("auto", "sidecar") else None
@@ -183,10 +211,15 @@ def load_transcripts(root: Path, rel_paths: list[str], layout: TranscriptLayout 
             if found is not None:
                 break
             found = corpus.get(stem_of[rel])
-        labels = voice.get(stem_of[rel])
-        if labels is not None and (found is None or found.source != "common_voice"):
+        row = blizzard.get(rel)
+        if found is None and row is not None and row.text and layout in ("auto", "blizzard"):
+            found = row
+        marks = [m for m in (voice.get(stem_of[rel]), row) if m is not None]
+        # Should two corpora name the clip, the one marking it under 18 wins.
+        labels = next((m for m in marks if under_18_label(m.age)), marks[0] if marks else None)
+        if labels is not None and (found is None or found.source != labels.source):
             # The labels without the transcript when the layout reads none of its own.
-            text, source = (found.text, found.source) if found is not None else ("", "common_voice")
+            text, source = (found.text, found.source) if found is not None else ("", labels.source)
             found = replace(labels, text=text, source=source)
         if found is not None:
             out[rel] = found

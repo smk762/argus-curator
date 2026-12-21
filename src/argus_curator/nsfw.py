@@ -26,6 +26,7 @@ from argus_cortex.moderation.nudenet import (
     to_result,  # noqa: F401 - re-exported
 )
 
+from argus_curator.imagedata import ImageData
 from argus_curator.models import ImageResult, NsfwConfig
 from argus_curator.remote import RemoteService, check_all
 from argus_curator.runtime import ModelUnavailable
@@ -67,7 +68,7 @@ def resolve_enabled(cfg: NsfwConfig) -> bool:
 
 def check_images(
     results: list[ImageResult],
-    items: list[tuple[str, str, bytes]],
+    items: list[tuple[str, str, ImageData]],
     cfg: NsfwConfig,
     progress: Callable[[int, int], None] | None = None,
     on_done: Callable[..., None] | None = None,

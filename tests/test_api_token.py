@@ -47,12 +47,28 @@ def _write_routes(app) -> list[tuple[str, str]]:
         if isinstance(route, WebSocketRoute):
             raise AssertionError(f"websocket route {path} is not classified as a read or a write")
         if isinstance(route, (APIRoute, Route)):
+            if route.methods is None:
+                raise AssertionError(f"unclassified route {type(route).__name__} {path}")
             filled = re.sub(r"\{[^}]+\}", "no-such-id", route.path)
             out += [(method, filled) for method in sorted(route.methods - READ_METHODS)]
             continue
         if path:
             raise AssertionError(f"unclassified route {type(route).__name__} {path}")
     return out
+
+
+def test_a_raw_asgi_route_with_no_methods_fails_classification_cleanly() -> None:
+    """Starlette leaves ``methods`` unset on a raw ASGI ``Route``; that must fail the check, not crash it."""
+
+    class _Raw:
+        async def __call__(self, scope: object, receive: object, send: object) -> None:
+            return None
+
+    class _App:
+        routes = [Route("/raw-asgi", _Raw())]
+
+    with pytest.raises(AssertionError, match="unclassified route Route /raw-asgi"):
+        _write_routes(_App())
 
 
 def test_the_app_has_the_write_routes_the_adr_names(tmp_path: Path) -> None:
@@ -241,7 +257,7 @@ def test_a_refused_hand_off_names_the_token_cause_and_never_the_token(
 
 def test_the_puppet_client_sends_puppets_token(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[dict[str, str]] = []
-    monkeypatch.setattr(bodypose, "_request_json", lambda method, url, body, headers, *a: sent.append(headers) or {})
+    monkeypatch.setattr(bodypose, "request_json", lambda method, url, body, headers, *a: sent.append(headers) or {})
     monkeypatch.setenv("ARGUS_PUPPET_API_TOKEN", "made-up-puppet-token")
     bodypose.PuppetClient("http://127.0.0.1:8220", 5).stats(b"{}")
     assert sent[0]["Authorization"] == "Bearer made-up-puppet-token"

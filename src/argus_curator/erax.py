@@ -19,10 +19,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import PurePosixPath
 
-# The request shape and number check are NudeNet's: EraX speaks the same API.
-from argus_cortex.moderation._http import CheckFailed, is_number, multipart_image, post_json, service_url
 from argus_cortex.moderation.nudenet import MIN_REPORTED_SCORE, to_result
 
+# The request shape and number check are NudeNet's: EraX speaks the same API.
+from argus_cortex.moderation.transport import CheckFailed, is_number, multipart_image, post_json, service_url
+
+from argus_curator.imagedata import ImageData
 from argus_curator.models import EraxDetection, EraxLabel, EraxResult, ImageResult, NsfwConfig
 from argus_curator.remote import RemoteService, check_all
 
@@ -183,7 +185,7 @@ def resolve_enabled(nsfw_cfg: NsfwConfig) -> bool:
 
 def check_images(
     results: list[ImageResult],
-    items: list[tuple[str, str, bytes]],
+    items: list[tuple[str, str, ImageData]],
     progress: Callable[[int, int], None] | None = None,
     on_done: Callable[..., None] | None = None,
 ) -> bool:

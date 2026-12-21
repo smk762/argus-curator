@@ -147,6 +147,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, TextIO
 
+from argus_cortex.hashing import sha256_hex
 from argus_cortex.moderation import THINKING_MODES, GuardCheckFailed, SingGuardClient, rule_letter
 
 from argus_curator import crops, guard
@@ -468,7 +469,11 @@ def make_arms(policies: list[str], candidates: list[Candidate]) -> list[Arm]:
 
 
 def _sha(text: str | bytes) -> str:
-    return hashlib.sha256(text.encode() if isinstance(text, str) else text).hexdigest()
+    return sha256_hex(text.encode() if isinstance(text, str) else text)
+
+
+# Health, tags and a single generate answer are small; a runaway body is not loaded.
+_HTTP_JSON_MAX_BYTES = 8 * 1024 * 1024
 
 
 def _http_json(url: str, body: dict | None = None, timeout: float = 10.0) -> Any:
@@ -478,7 +483,10 @@ def _http_json(url: str, body: dict | None = None, timeout: float = 10.0) -> Any
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - operator-given URL
-        return json.loads(response.read())
+        raw = response.read(_HTTP_JSON_MAX_BYTES + 1)
+        if len(raw) > _HTTP_JSON_MAX_BYTES:
+            raise ValueError(f"HTTP JSON is larger than {_HTTP_JSON_MAX_BYTES} bytes")
+        return json.loads(raw)
 
 
 def _ollama_tagged(name: str | None) -> str | None:

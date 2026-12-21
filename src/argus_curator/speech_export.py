@@ -25,7 +25,6 @@ Clips of anyone else, and clips with a second voice in them, are left out.
 from __future__ import annotations
 
 import csv
-import hashlib
 import io
 import json
 import os
@@ -38,6 +37,7 @@ from pathlib import Path, PurePosixPath
 import numpy as np
 import structlog
 from argus_cortex.consent import consent_valid, subject_ref
+from argus_cortex.hashing import sha256_file
 from argus_cortex.provenance import Provenance
 
 from argus_curator import speakers
@@ -72,14 +72,10 @@ CONSENTED_CORPUS = "consented recordings"
 
 
 def _sha256_file(path: Path) -> str | None:
-    h = hashlib.sha256()
     try:
-        with path.open("rb") as fh:
-            for chunk in iter(lambda: fh.read(1 << 20), b""):
-                h.update(chunk)
+        return sha256_file(path)
     except OSError:
         return None
-    return h.hexdigest()
 
 
 @dataclass(frozen=True)

@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-21
+
+### Fixed
+
+- A scan no longer holds every image's bytes in memory: each phase reads a file when it needs it, so memory no longer
+  grows with the folder's size on disk (#316). A file modified or removed while the scan runs is now rejected
+  (`changed: ...`) when a later phase reads it.
+  
+### Added
+
+- Speech scans measure CER on argus-echo's speech-to-text when `ARGUS_CURATOR_STT_URL` (or the suite-wide
+  `ARGUS_WHISPER_URL`) is set, so `max_cer` now works from the server and the CLI; `GET /detectors` reports `stt`
+  (#203). **Setting either variable sends every speech scan's passing clips to that server.**
+- `argus-curator blizzard-unpack` turns the Blizzard Challenge 2027 parquet (NURC, FalAR-TTS) into WAVs and
+  `blizzard.tsv`, which speech scans read as `transcripts: blizzard` (also under `auto`). Needs the new
+  `argus-curator[blizzard]` extra (pyarrow) (#202).
+
+### Changed
+
+- CI calls argus-ci v1.4.0 (its new suite rules are in `.suite-rules-baseline.json`), and the sha256 helpers use
+  `argus_cortex.hashing` instead of local copies.
+- The watermark, EraX, pose, guard-judge and speech-to-text clients use cortex's public
+  `moderation.transport` instead of the private `moderation._http`, and the watermark pre-flight check is cortex's `unreachable()`. Nothing changes for a caller.
+- **Breaking: Python 3.11 is dropped.** The minimum is 3.12, CI tests 3.12 and 3.13, and the container image runs on
+  3.13 (was 3.12) (#314).
+- Requires argus-cortex 0.23 (`>=0.23.0,<0.24`; was 0.20). A set but unrecognised `CURATOR_ALLOW_MOVE`, `CURATOR_ALLOW_DELETE` or
+  `CURATOR_DEVMODE` (`=enabled`) now stops the server at start, naming the variable, where it used to read as off. A
+  world-writable GPU lock directory (the old `/tmp/argus-gpu`) is refused. So is a lock file other users
+  can open: delete a `0666` `argus-gpu.lock` an older version left behind.
+
 ## [0.27.0] - 2026-12-14
 
 ### Security
@@ -1937,7 +1967,8 @@ Initial release — the curation stage of the Argus suite
   pagination and export-by-id.
 - Docker image (GHCR) and `docker compose` deployment.
 
-[Unreleased]: https://github.com/smk762/argus-curator/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-curator/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/smk762/argus-curator/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/smk762/argus-curator/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/smk762/argus-curator/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/smk762/argus-curator/compare/v0.24.0...v0.25.0

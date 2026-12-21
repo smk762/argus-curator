@@ -37,7 +37,6 @@ import ipaddress
 import json
 import os
 import queue
-import re
 import socket
 import threading
 import uuid
@@ -52,6 +51,7 @@ try:
     # behind its own [server] extra, so a stale cortex fails here too and must get the
     # same actionable message rather than a bare ModuleNotFoundError naming a package
     # the user never installed directly.
+    from argus_cortex.fs import PathRefused, safe_basename, safe_join
     from argus_cortex.gpu import aregistered
     from argus_cortex.limits import BadInput, TooLarge, read_body, read_upload
     from argus_cortex.net import UrlRefused, check_url
@@ -79,6 +79,7 @@ from argus_curator import prefilter as prefilter_mod
 from argus_curator import silero as silero_mod
 from argus_curator import speakers as speakers_mod
 from argus_curator import speech as speech_mod
+from argus_curator import stt as stt_mod
 from argus_curator import watermarks as watermarks_mod
 from argus_curator.attributes import fairface_available, mivolo_available
 from argus_curator.bodies import bodies_available
@@ -86,6 +87,9 @@ from argus_curator.consent import ConsentRefused
 from argus_curator.embeddings import embeddings_available
 from argus_curator.faces import faces_available
 from argus_curator.garments import garments_available
+
+# cortex 0.23 parses these itself: use its HostGuard and drop this once the pin allows it.
+from argus_curator.guard_judge import INET_ATON_FORM
 from argus_curator.models import (
     MANIFEST_VERSION,
     SPEECH_MANIFEST_VERSION,
@@ -252,6 +256,8 @@ def _detectors() -> dict[str, bool | list[str] | str | None]:
         "nudenet": nsfw_mod.configured(),
         "erax": erax_mod.configured(),
         "watermark": watermarks_mod.configured(),
+        # A speech-to-text URL (argus-echo) is configured, so speech scans measure CER; not probed.
+        "stt": stt_mod.configured(),
         "singguard": guard_mod.configured(),
         # An argus-puppet URL is configured (the body-pose stage); reachability is not probed.
         "puppet": bodypose_mod.configured(),
@@ -275,16 +281,21 @@ def _detectors() -> dict[str, bool | list[str] | str | None]:
 
 def _resolve_within(root: Path, rel: str) -> Path:
     """Resolve ``rel`` under ``root`` and refuse path traversal escapes."""
+    # Empty names the root itself (scan/list the mount). Absolute paths inside
+    # the root stay allowed: UIs echo ``/folders`` abs_path values back.
     try:
-        candidate = (root / rel).resolve()
-        root_resolved = root.resolve()
+        if rel == "":
+            return root.resolve()
+        return safe_join(root, rel, allow_root=True, allow_absolute=True, label="path")
+    except PathRefused as exc:
+        why = str(exc)
+        if "outside" in why or "root itself" in why:
+            raise HTTPException(status_code=400, detail="path escapes the mount root") from exc
+        raise HTTPException(status_code=400, detail="invalid path") from exc
     except (ValueError, OSError) as exc:
         # e.g. an embedded NUL byte — a malformed path is a client error, not a
         # 500 with a traceback from the security-critical resolve step.
         raise HTTPException(status_code=400, detail="invalid path") from exc
-    if root_resolved not in candidate.parents and candidate != root_resolved:
-        raise HTTPException(status_code=400, detail="path escapes the mount root")
-    return candidate
 
 
 def _is_within(root: Path, candidate: Path) -> bool:
@@ -605,9 +616,6 @@ def _faces_from_bytes(data: bytes, body: bool = False) -> dict[str, Any]:
 # argus_cortex.peers.peer_token_env("curator"), so one suite-file line reaches curator and its callers.
 API_TOKEN_ENV = "ARGUS_CURATOR_API_TOKEN"
 
-# Dotted numeric forms libc's inet_aton accepts (127.1, 0x7f.0.0.1, 0177.0.0.1) and ipaddress does not.
-_NUMERIC_HOST = re.compile(r"^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$", re.IGNORECASE)
-
 
 def _request_hostname(hostport: str) -> str | None:
     """The host of a ``Host`` header (``h``, ``h:80``, ``[::1]:80``), lower-cased, or None when it does not parse."""
@@ -631,7 +639,7 @@ def _host_rebind_proof(host: str) -> bool:
         return True
     except ValueError:
         pass
-    if _NUMERIC_HOST.fullmatch(host) is None:
+    if INET_ATON_FORM.fullmatch(host) is None:
         return False
     try:
         socket.inet_aton(host)
@@ -653,12 +661,21 @@ class _HostGuard:
         self.trusted = trusted
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope.get("type") == "http":
-            host = Headers(scope=scope).get("host")
-            name = _request_hostname(host) if host else None
-            if name is None or (name not in self.trusted and not _host_rebind_proof(name)):
-                await JSONResponse({"detail": "untrusted Host"}, status_code=403)(scope, receive, send)
+        kind = scope.get("type")
+        if kind == "lifespan":
+            await self.app(scope, receive, send)
+            return
+        if kind not in ("http", "websocket"):
+            # Fail closed: an unknown scope is not a free pass around the Host check.
+            return
+        host = Headers(scope=scope).get("host")
+        name = _request_hostname(host) if host else None
+        if name is None or (name not in self.trusted and not _host_rebind_proof(name)):
+            if kind == "websocket":
+                await send({"type": "websocket.close", "code": 4403, "reason": "untrusted Host"})
                 return
+            await JSONResponse({"detail": "untrusted Host"}, status_code=403)(scope, receive, send)
+            return
         await self.app(scope, receive, send)
 
 
@@ -1000,7 +1017,11 @@ def create_app(
         if req.is_speech:
             # The image checks are refused by ScanRequest itself; a speech scan
             # needs only its decoder and, when asked, DNSMOS.
-            if (why := speech_mod.problem(req.speech)) is not None:
+            try:
+                transcriber = stt_mod.client()
+            except ModelUnavailable as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from None
+            if (why := speech_mod.problem(req.speech, transcriber)) is not None:
                 raise HTTPException(status_code=400, detail=why)
             return
         # A prefilter rule needs its check: without it drop_nsfw drops nothing
@@ -1118,7 +1139,7 @@ def create_app(
 
     def _requested_checks(req: ScanRequest) -> list[str]:
         if req.is_speech:
-            return speech_mod.requested_checks(req.speech)
+            return speech_mod.requested_checks(req.speech, stt_mod.client())
         return scanner.requested_checks(req.faces, req.nsfw, req.guard)
 
     def _run_scan(
@@ -1137,6 +1158,7 @@ def create_app(
                 folder,
                 req.target_profile,
                 req.speech,
+                transcriber=stt_mod.client(),
                 scan_id=scan_id,
                 progress=progress,
                 chunk=chunk,
@@ -1636,13 +1658,16 @@ def create_app(
         skipped: list[str] = []
         errors: list[dict[str, str]] = []
         for item in files:
-            name = Path(item.filename or "").name  # basename only — no client-supplied paths
-            if not name:
+            try:
+                name = safe_basename(item.filename or "")  # one safe segment; ``\\`` is a separator too
+            except PathRefused:
                 errors.append({"name": item.filename or "", "detail": "missing filename"})
                 continue
             if Path(name).suffix.lower() not in SUPPORTED_EXTS:
                 skipped.append(name)
                 continue
+            # ``name`` is already one safe segment. Join without resolving: a dangling
+            # symlink at dest must stay visible to the is_symlink skip below.
             dest = target / name
             # is_symlink too: exists() follows a link, so a dangling one reads as free.
             if dest.exists() or dest.is_symlink():

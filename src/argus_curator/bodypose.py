@@ -18,7 +18,7 @@ to be down (:func:`remote.check_all`).
 
 Puppet's answers are validated against argus-cortex's ``pose_wire`` models
 (``PoseResult``, ``PoseSetStats``; ``puppet_version`` major 1), the one contract
-every puppet reader shares, and sent over cortex's ``moderation._http`` helpers.
+every puppet reader shares, and sent over cortex's ``moderation.transport`` helpers.
 A label value this build does not know reads ``unknown`` rather than failing the
 image, and fields it does not know travel on to ``/stats`` untouched. The stage runs after faces, and the face hint is
 turned into the EXIF-upright frame puppet reads. Clusters are scan-level;
@@ -40,17 +40,18 @@ import urllib.error
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import Any, TypeVar, get_args
+from typing import Any, get_args
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import structlog
-from argus_cortex.moderation._http import CheckFailed, _request_json, service_url, sibling_url
+from argus_cortex.moderation.transport import CheckFailed, request_json, service_url, sibling_url
 from argus_cortex.peers import peer_auth_headers
 from argus_cortex.pose_wire import PoseLabels, PoseResult, PoseSetStats
 from argus_cortex.wire import VersionError
 from PIL import Image
 from pydantic import BaseModel, ValidationError
 
+from argus_curator.imagedata import ImageData
 from argus_curator.models import (
     BodyArms,
     BodyFacing,
@@ -118,7 +119,6 @@ class Posed:
     result: dict[str, Any] = field(repr=False)
 
 
-_M = TypeVar("_M", bound=BaseModel)
 _KNOWN = {"stance": _STANCES, "arms": _ARMS, "facing": _FACINGS}
 
 
@@ -133,7 +133,7 @@ def _labels(labels: PoseLabels | None) -> BodyPoseLabels | None:
     return None if labels is None else BodyPoseLabels(**labels.model_dump())
 
 
-def _validated(model: type[_M], payload: dict[str, Any], what: str) -> _M:
+def _validated[M: BaseModel](model: type[M], payload: dict[str, Any], what: str) -> M:
     """*payload* as cortex's *model*, or :class:`PoseCheckFailed` naming where and what, never the values."""
     try:
         return model.model_validate(payload)
@@ -262,7 +262,7 @@ class PuppetClient:
         headers = {"Content-Type": content_type, "X-Argus-Priority": PRIORITY, **peer_auth_headers("puppet", url)}
         for attempt in range(MAX_RETRIES + 1):
             try:
-                return _request_json("POST", url, body, headers, timeout, SERVICE_NAME, PoseCheckFailed)
+                return request_json("POST", url, body, headers, timeout, SERVICE_NAME, PoseCheckFailed)
             except PoseCheckFailed as exc:
                 wait = _retry_after(exc)
                 if wait is None or attempt == MAX_RETRIES:
@@ -384,7 +384,7 @@ def apply_stats(results: list[ImageResult], summary: PoseSummary, payload: objec
 
 def pose_images(
     results: list[ImageResult],
-    items: list[tuple[str, str, bytes]],
+    items: list[tuple[str, str, ImageData]],
     progress: Callable[[int, int], None] | None = None,
 ) -> PoseSummary:
     """Pose every image in *results* (the scanner passes the passing ones), then cluster the scan.

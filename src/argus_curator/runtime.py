@@ -24,6 +24,10 @@ from argus_cortex.gpu import (
     coordinator_from_env,
     free_vram_mb,
 )
+from argus_cortex.hashing import sha256_file
+
+# The model loaders check downloaded weights with this name.
+sha256 = sha256_file
 
 MODEL_DIR = Path.home() / ".cache" / "argus_curator" / "models"
 
@@ -381,13 +385,3 @@ def softmax(x: np.ndarray, axis: int = -1) -> np.ndarray:
     x = np.asarray(x, dtype=np.float64)
     e = np.exp(x - x.max(axis=axis, keepdims=True))
     return e / e.sum(axis=axis, keepdims=True)
-
-
-def sha256(path: Path) -> str:
-    import hashlib
-
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()

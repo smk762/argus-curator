@@ -29,6 +29,7 @@ import structlog
 from PIL import Image
 
 from argus_curator._places365_labels import CATEGORIES, OUTDOOR
+from argus_curator.imagedata import ImageData, load
 from argus_curator.models import ImageResult, SceneConfig, SceneLabel, SceneTags
 from argus_curator.runtime import (
     GPU_UNAVAILABLE,
@@ -128,7 +129,7 @@ def predict(session, images: list[Image.Image]) -> np.ndarray:
 
 def tag_images(
     results: list[ImageResult],
-    items: list[tuple[str, str, bytes]],
+    items: list[tuple[str, str, ImageData]],
     cfg: SceneConfig,
     progress: Callable[[int, int], None] | None = None,
 ) -> None:
@@ -148,7 +149,7 @@ def tag_images(
             try:
                 # convert() forces the decode: Image.open is lazy, and a truncated
                 # file failing later in predict() would cost the whole batch.
-                batch.append((r, Image.open(io.BytesIO(data_by_rel[r.rel_path])).convert("RGB")))
+                batch.append((r, Image.open(io.BytesIO(load(data_by_rel[r.rel_path]))).convert("RGB")))
             except Exception as exc:
                 logger.warning("scene_decode_failed", rel_path=r.rel_path, error=str(exc))
         if batch:

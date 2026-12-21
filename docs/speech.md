@@ -42,15 +42,44 @@ Read from inside the scanned folder only (a symlink out of it is ignored):
 | `sidecar` | `<clip>.txt` beside the clip | Up to 64 KB. |
 | `ljspeech` | `metadata.csv` at the top | `id\|text\|normalized`; the normalized text wins. `id` is the clip's stem. |
 | `common_voice` | `validated.tsv`, `train.tsv`, `dev.tsv`, `test.tsv` at the top | `path` matched by stem (convert Common Voice's MP3 to WAV/FLAC first); `client_id`, `accents`, `locale`, `age` and `gender` are carried as `speaker`, `accent`, `language`, `age`, `gender`. |
-| `auto` (default) | a sidecar, else LJSpeech, else Common Voice | |
+| `blizzard` | `blizzard.tsv` at the top | Written by `blizzard-unpack` (below); `path` is matched as is. |
+| `auto` (default) | a sidecar, else LJSpeech, else Common Voice, else Blizzard | |
 
-Common Voice's labels are read whatever the layout, so a sidecar can't hide
+Common Voice's and Blizzard's labels are read whatever the layout, so a sidecar can't hide
 them. A clip whose corpus age label is under 18 (Common Voice's `teens` covers
 13-19 and counts as a whole) is rejected as `corpus_under_18` before it is
 decoded, and no setting turns that off. Nothing estimates age from a voice.
 
-The Blizzard 2027 layout isn't read yet: its data isn't published
-([#202](https://github.com/smk762/argus-curator/issues/202)).
+### Blizzard Challenge 2027
+
+The [training data](https://zenodo.org/records/22208787) is parquet with the
+audio inside, so unpack it first (`pip install argus-curator[blizzard]`):
+
+```bash
+hf download inesc-id/FalAR-TTS --repo-type dataset --local-dir falar
+argus-curator blizzard-unpack falar falar-clips
+argus-curator scan falar-clips --modality speech --speakers
+```
+
+`blizzard-unpack` takes NURC (`nilc-nlp/nurc_tts`, `_24khz`) and FalAR-TTS
+shards, copies each clip's bytes unchanged into `sao_paulo/`, `recife/` or
+`european/`, and writes `blizzard.tsv`. Scan the folder it made, not a
+sub-folder: the table is at its top. NURC shard names must keep their
+`sao_paulo` or `recife` prefix, which is where the accent comes from.
+
+The labels are only as good as the source:
+
+- **NURC speakers** are named within one recording, so someone in two
+  recordings reads as two speakers, and a split on labels alone can put them in
+  both parts. Scan with `--speakers` so the split also groups by voice.
+- **NURC ages and genders** describe the recording (`II e II`: two informants
+  of 36 to 55), and its interviewers have none. A gender naming two people is
+  dropped.
+- **Empty audio:** in the one Recife shard checked (`recife-00015-of-00181`,
+  2026-12-20), 537 of 1,107 clips are a WAV header with no samples. A scan
+  rejects them as `unreadable`.
+- **Licence:** FalAR-TTS declares CC BY 4.0. Neither the NURC repositories nor
+  the data paper states one, so get it from the organisers before exporting.
 
 ## Checks
 
@@ -74,7 +103,7 @@ one, and `reject_detail` says what was measured. `null` turns a threshold off.
 | `snr` | speech frames' power over the rest (the `vad`'s mask, [below](#silero-vad)) | off (`min_snr_db`) |
 | `speech_ratio` | share of 10 ms frames the `vad` marks as speech: the energy VAD (default) or Silero | off (`min_speech_ratio`) |
 | `mos` | DNSMOS OVRL, 1-5 (with `mos: true`) | off (`min_mos`); with it set, a clip DNSMOS couldn't score is rejected |
-| `cer` | CER of the transcript against an STT pass | off (`max_cer`); needs an STT engine, see below |
+| `cer` | CER of the transcript against an STT pass | off (`max_cer`); needs an STT server, see below |
 | `language` | the language-ID model disputes the corpus language label ([below](#language-labels)) | off: a dispute is flagged, and rejects only with `reject_language_mismatch` |
 
 The score (0-1) weights the measured terms (`weight_mos` 0.5 on (OVRL-1)/4,
@@ -196,14 +225,25 @@ length. On CUDA it loads and runs under the host GPU lease as the kind `mos`
 
 ## CER and argus-echo
 
-`speech.Transcriber` is the hook for a speech-to-text pass: mono samples and a
-rate in, text out. Given one, `scan_speech_folder(..., transcriber=...)`
-records `stt_transcript` and `cer` on every passing clip with a transcript, and
-`max_cer` rejects clips past it. Curator ships no STT model. It will call
-argus-echo's engine once that exists
-([argus-echo#4](https://github.com/smk762/argus-echo/issues/4),
-[#203](https://github.com/smk762/argus-curator/issues/203)). Until then a scan
-that sets `max_cer` is refused.
+With a speech-to-text server configured, a speech scan records `stt_transcript`
+and `cer` on every passing clip with a transcript, and `max_cer` rejects clips
+past it (a clip the server could not transcribe included). Curator ships no STT
+model: it posts each clip as a WAV to [argus-echo](https://github.com/smk762/argus-echo)'s
+`stt` engine (`POST /transcribe`), one at a time.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ARGUS_CURATOR_STT_URL` | unset (no CER) | The engine's origin, e.g. `http://<ECHO_HOST>:8144`. Unset, the suite-wide `ARGUS_WHISPER_URL` is read ([one name for the whole suite](nudity.md#one-name-for-the-whole-suite)); `off` here keeps clips from being sent whatever that says |
+| `ARGUS_CURATOR_STT_TIMEOUT` | `120` | Seconds to wait on one request |
+
+The server and `argus-curator scan --modality speech` use it when it is set, and
+`GET /detectors` reports it as `stt`. Only the audio and a two-letter language
+(from the corpus label, when it has one) are sent. A `503` is retried twice,
+10 s apart; after 8 failures in a row the remaining clips are not sent. Without
+a server, a scan that sets `max_cer` is refused.
+
+A library caller passes its own `speech.Transcriber` (mono samples and a rate
+in, text out): `scan_speech_folder(..., transcriber=...)`.
 
 ## Speakers
 
