@@ -25,6 +25,8 @@ different sub-folders both take the row. ``blizzard.tsv`` maps them by path.
 from __future__ import annotations
 
 import csv
+import math
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
@@ -44,6 +46,13 @@ COMMON_VOICE_FILES = ("validated.tsv", "train.tsv", "dev.tsv", "test.tsv")
 # Common Voice age buckets that are, or may be, under 18. "teens" spans 13-19,
 # so it is treated as under 18 as a whole: unknown is never read as adult.
 UNDER_18_AGE_LABELS = frozenset({"teens", "teen", "child", "children", "kid", "kids"})
+# The only labels, besides a number of years, read as adult: Common Voice's
+# decades ("fourties" is its spelling) and NURC's informant groups, all 25 and
+# over, one or two to a recording ("II", "I-II", "I e II").
+ADULT_AGE_LABELS = frozenset(
+    {"twenties", "thirties", "fourties", "forties", "fifties", "sixties", "seventies", "eighties", "nineties"}
+)
+_NURC_AGE_GROUPS = re.compile(r"i{1,3}(?:(?:-| e )i{1,3})?")
 
 
 @dataclass(frozen=True)
@@ -62,17 +71,23 @@ class Transcript:
 def under_18_label(age: str | None) -> bool:
     """True when a corpus age label marks the speaker as (possibly) under 18.
 
-    A number below 18 counts too. An absent label is not a reading of age, so it is False.
+    A label that is present but not recognised as an adult's counts: unknown is
+    never read as adult. An absent label is not a reading of age, so it is False.
     """
     if age is None:
         return False
     label = age.strip().lower()
+    if not label:
+        return False
     if label in UNDER_18_AGE_LABELS:
         return True
-    try:
-        return float(label) < 18
-    except ValueError:
+    if label in ADULT_AGE_LABELS or _NURC_AGE_GROUPS.fullmatch(label):
         return False
+    try:
+        years = float(label)
+    except ValueError:
+        return True
+    return not (math.isfinite(years) and years >= 18)
 
 
 def _inside(root: Path, path: Path) -> Path | None:

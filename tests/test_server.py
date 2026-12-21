@@ -63,14 +63,14 @@ def test_health_declares_manifest_version(client: TestClient) -> None:
     """Issue #11: clients must be able to ask, not sniff which fields turned up.
 
     The package version moves independently of the manifest contract, so it
-    cannot stand in for it — assert they are reported separately.
+    cannot stand in for it — assert each is reported under its own key.
     """
     from argus_curator.models import MANIFEST_VERSION
 
     body = client.get("/health").json()
     assert body["manifest_version"] == MANIFEST_VERSION
     assert body["manifest_version"].split(".")[0] == "2"
-    assert "version" in body and body["version"] != body["manifest_version"]
+    assert body["version"]
 
 
 def test_folders_browse(dataset: Path, tmp_path: Path) -> None:
@@ -2052,7 +2052,13 @@ def test_faces_returns_estimates_and_writes_nothing(
         open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(dataset), export_root=str(exports)
     )
     client = TestClient(app)
-    before = {p.relative_to(dataset) for p in dataset.rglob("*")}
+
+    def snapshot() -> dict[Path, tuple[int, bytes] | None]:
+        roots = (dataset, exports, tmp_path / "cache")
+        found = (p for root in roots for p in root.rglob("*"))
+        return {p: (p.stat().st_mtime_ns, p.read_bytes()) if p.is_file() else None for p in found}
+
+    before = snapshot()
     _stub_detect(monkeypatch, [_face(34.2)])
     resp = client.post("/faces", content=_png_bytes(), headers={"content-type": "image/png"})
     assert resp.status_code == 200
@@ -2060,8 +2066,7 @@ def test_faces_returns_estimates_and_writes_nothing(
         "source": "mivolo",
         "faces": [{"age_estimate_years": 34.2, "bbox": [10.0, 20.0, 30.0, 40.0]}],
     }
-    assert {p.relative_to(dataset) for p in dataset.rglob("*")} == before
-    assert list(exports.iterdir()) == []
+    assert snapshot() == before
 
 
 def test_faces_empty_when_there_is_no_face(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2674,3 +2679,18 @@ def test_faces_body_says_when_the_person_check_failed(client: TestClient, monkey
     assert failed.status_code == 200  # the face ages stand; the person check is what failed
     assert failed.json()["people"] == [] and failed.json()["people_check"] == "detection_failed"
     assert failed.json()["people_error"] == "onnx exploded"
+
+
+def test_an_upload_cap_under_one_byte_stops_the_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CURATOR_MAX_UPLOAD_MB", "1e-7")
+    with pytest.raises(ValueError, match="at least one byte"):
+        create_app(open_without_token=True, cache_dir=str(tmp_path / "c"))
+
+
+def test_a_symlink_loop_is_not_an_unhandled_containment_error(tmp_path: Path) -> None:
+    """Python 3.12's ``resolve`` raises ``RuntimeError`` on a loop (3.13 returns a path)."""
+    from argus_curator.server.app import _is_within
+
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    assert _is_within(tmp_path / "root", loop / "x") is False

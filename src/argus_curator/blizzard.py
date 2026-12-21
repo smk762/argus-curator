@@ -20,10 +20,11 @@ What the labels mean, and don't:
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+from argus_cortex.fs import safe_join
 
 __all__ = ["METADATA_COLUMNS", "METADATA_FILE", "BlizzardError", "Unpacked", "unpack"]
 
@@ -96,7 +97,7 @@ def _write_new(folder: Path, name: str, data: bytes) -> Path:
     """Write *data* under *name*, or ``name_2``..., never over a file that exists."""
     stem, suffix, n = Path(name).stem, Path(name).suffix, 1
     while True:
-        path = folder / (name if n == 1 else f"{stem}_{n}{suffix}")
+        path = safe_join(folder, name if n == 1 else f"{stem}_{n}{suffix}")
         try:
             with path.open("xb") as fh:
                 fh.write(data)
@@ -105,7 +106,8 @@ def _write_new(folder: Path, name: str, data: bytes) -> Path:
             n += 1
 
 
-def _shards(source: Path) -> Iterator[tuple[Path, Any]]:
+def _shards(source: Path) -> list[Path]:
+    """The parquet shards at *source*, every one recognised. None is left open."""
     try:
         import pyarrow.parquet as pq
     except ImportError as exc:
@@ -113,16 +115,13 @@ def _shards(source: Path) -> Iterator[tuple[Path, Any]]:
     files = [source] if source.is_file() else sorted(source.rglob("*.parquet"))
     if not files:
         raise BlizzardError(f"no .parquet file in {source}")
-    opened = []
     for path in files:
         try:
-            opened.append((path, pq.ParquetFile(path)))
+            columns = set(pq.read_schema(path).names)
         except (OSError, ValueError) as exc:
             raise BlizzardError(f"{path.name} is not a readable parquet file: {exc}") from exc
-    # Every shard is recognised before anything is written.
-    for path, shard in opened:
-        _layout(path, set(shard.schema_arrow.names))
-    yield from opened
+        _layout(path, columns)
+    return files
 
 
 def _layout(path: Path, columns: set[str]) -> tuple[str, str, Any]:
@@ -147,24 +146,27 @@ def unpack(source: str | Path, dest: str | Path) -> Unpacked:
         raise BlizzardError(f"no such file or folder: {source}")
     if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
         raise BlizzardError(f"{dest} is not an empty folder")
-    shards = list(_shards(source))
+    shards = _shards(source)  # every one is recognised before anything is written
+    import pyarrow.parquet as pq
+
     dest.mkdir(parents=True, exist_ok=True)
     done = Unpacked()
     with (dest / METADATA_FILE).open("x", encoding="utf-8", newline="") as table:
         table.write("\t".join(METADATA_COLUMNS) + "\n")
-        for path, shard in shards:
-            accent, audio_column, read = _layout(path, set(shard.schema_arrow.names))
-            folder = dest / accent
-            folder.mkdir(exist_ok=True)
-            for batch in shard.iter_batches(batch_size=_BATCH):
-                for row in batch.to_pylist():
-                    audio = (row.get(audio_column) or {}).get("bytes")
-                    if (suffix := _suffix(audio)) is None:
-                        done.skipped += 1
-                        continue
-                    name, sentence, speaker, age, gender = read(row)
-                    written = _write_new(folder, _safe_name(name, suffix, done.clips), audio)
-                    cells = (f"{accent}/{written.name}", sentence, speaker, accent, "pt", age, gender)
-                    table.write("\t".join(cells) + "\n")
-                    done.clips += 1
+        for path in shards:
+            with pq.ParquetFile(path) as shard:  # one open at a time
+                accent, audio_column, read = _layout(path, set(shard.schema_arrow.names))
+                folder = dest / accent
+                folder.mkdir(exist_ok=True)
+                for batch in shard.iter_batches(batch_size=_BATCH):
+                    for row in batch.to_pylist():
+                        audio = (row.get(audio_column) or {}).get("bytes")
+                        if (suffix := _suffix(audio)) is None:
+                            done.skipped += 1
+                            continue
+                        name, sentence, speaker, age, gender = read(row)
+                        written = _write_new(folder, _safe_name(name, suffix, done.clips), audio)
+                        cells = (f"{accent}/{written.name}", sentence, speaker, accent, "pt", age, gender)
+                        table.write("\t".join(cells) + "\n")
+                        done.clips += 1
     return done

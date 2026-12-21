@@ -48,7 +48,10 @@ Read from inside the scanned folder only (a symlink out of it is ignored):
 Common Voice's and Blizzard's labels are read whatever the layout, so a sidecar can't hide
 them. A clip whose corpus age label is under 18 (Common Voice's `teens` covers
 13-19 and counts as a whole) is rejected as `corpus_under_18` before it is
-decoded, and no setting turns that off. Nothing estimates age from a voice.
+decoded, and no setting turns that off. So is a clip whose label isn't
+recognised as an adult's: a number of years from 18, a Common Voice decade from
+`twenties`, or a NURC group (`I` to `III`, alone or paired). A clip with no
+label is not rejected. Nothing estimates age from a voice.
 
 ### Blizzard Challenge 2027
 
@@ -488,7 +491,8 @@ held-out part becomes proof's reference set: export each part to its own
 - a licensed corpus: `speech.corpus` and `speech.license`, written on every
   row, with `provenance` `{kind: "stock", source: corpus, license}`;
 - a real person's voice outside one: `speech.consent_record` (an argus-cortex
-  `ConsentRecord`, a path under the scanned folder) and
+  `ConsentRecord`; over HTTP it must resolve, symlinks followed, under the
+  scanned folder, while the CLI also takes an absolute path anywhere) and
   `speech.consent_delivery`. It is read and checked at select and export for
   `training` of the subject's `voice` at that delivery (revoked, expired, or a
   use or delivery it doesn't cover is refused with cortex's reason). Rows

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import struct
 from pathlib import Path
 
 import numpy as np
@@ -249,3 +250,14 @@ def test_thumb_shows_the_frame_the_scan_saw(folder: Path, tmp_path: Path) -> Non
     assert cropped[0] / cropped[1] == pytest.approx(marked["width"] / marked["height"], rel=0.01)
     assert cropped != plain
     assert client.get("/thumb", params={"path": "marked.png", "scan_id": "nope"}).status_code == 404
+
+
+@pytest.mark.parametrize(("tag", "kind"), [(0x100, 1), (0x10F, 11), (0x11A, 1), (0x128, 4)])
+def test_a_malformed_exif_block_rejects_the_image_not_the_scan(tmp_path: Path, tag: int, kind: int) -> None:
+    """Pillow raises struct.error, AttributeError or TypeError while dropping the orientation from such a block."""
+    entries = [struct.pack("<HHIHH", 0x112, 3, 1, 6, 0), struct.pack("<HHI4s", tag, kind, 1, b"abc")]
+    exif = b"Exif\0\0II*\0" + struct.pack("<IH", 8, len(entries)) + b"".join(entries) + bytes(4)
+    _noise(1024, 1024).save(tmp_path / "bad.jpg", exif=exif)
+    summary = _scan(tmp_path, CropConfig(enabled=True, boxes={"bad.jpg": CropBox(**_box(0, 0, 768, 768))}))
+    (row,) = summary.results
+    assert not row.passed and "cannot orient" in row.reject_reason

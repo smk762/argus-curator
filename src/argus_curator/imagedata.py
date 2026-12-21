@@ -15,6 +15,7 @@ import os
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 
 from argus_cortex.hashing import sha256_hex
 
@@ -25,9 +26,28 @@ class SourceChanged(OSError):
     """A scanned file was modified, replaced or removed after the scan collected it."""
 
 
+def _open_no_links(path: str) -> int:
+    """A read descriptor for *path*, refusing a symlink at any component, not only the last."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    if os.open not in os.supports_dir_fd:  # Windows: only what the flags give
+        return os.open(path, flags)
+    root, *parts = Path(os.path.abspath(path)).parts
+    # O_PATH (Linux) needs only search permission on the folders above.
+    folder = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY
+    parent = os.open(root, folder)
+    try:
+        for part in parts[:-1]:
+            child = os.open(part, folder | os.O_NOFOLLOW, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        return os.open(parts[-1], flags, dir_fd=parent)
+    finally:
+        os.close(parent)
+
+
 def _read(path: str) -> bytes:
     # *path* was resolved inside the scan folder: a link put there since is not followed.
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+    fd = _open_no_links(path)
     with os.fdopen(fd, "rb") as fh:
         return fh.read()
 

@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from speech_fixtures import clip
 
-from argus_curator.blizzard import BlizzardError, unpack
+from argus_curator.blizzard import BlizzardError, _write_new, unpack
 from argus_curator.models import SpeechConfig
 from argus_curator.speech import scan_speech_folder
 
@@ -120,3 +120,33 @@ def test_a_row_without_wav_or_flac_audio_is_skipped(tmp_path: Path) -> None:
     shard = _shard(tmp_path / "train-0.parquet", [_falar("a.wav", b"ID3not-a-wav")])
     done = unpack(shard, tmp_path / "clips")
     assert (done.clips, done.skipped) == (0, 1)
+
+
+@pytest.mark.parametrize("name", ["../escaped.wav", "a/../../escaped.wav", "{tmp}/escaped.wav"])
+def test_write_new_refuses_a_name_outside_its_folder(tmp_path: Path, name: str) -> None:
+    folder = tmp_path / "out"
+    folder.mkdir()
+    with pytest.raises(ValueError):
+        _write_new(folder, name.format(tmp=tmp_path), b"x")
+    assert not (tmp_path / "escaped.wav").exists()
+
+
+def test_one_parquet_shard_is_open_at_a_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pq = pytest.importorskip("pyarrow.parquet")
+    source = tmp_path / "source"
+    source.mkdir()
+    for i in range(3):
+        _shard(source / f"train-{i}.parquet", [_falar(f"{i}.wav", _wav(tmp_path, i))])
+    opened: list[Any] = []
+    most = 0
+    real = pq.ParquetFile
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        nonlocal most
+        opened.append(real(*args, **kwargs))
+        most = max(most, sum(not f.closed for f in opened))
+        return opened[-1]
+
+    monkeypatch.setattr(pq, "ParquetFile", counting)
+    assert unpack(source, tmp_path / "out").clips == 3
+    assert most == 1 and all(f.closed for f in opened)

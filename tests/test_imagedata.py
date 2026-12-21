@@ -99,3 +99,20 @@ def test_a_cropped_file_is_cropped_again_on_each_read(tmp_path: Path) -> None:
     with pytest.raises(SourceChanged):
         data.read()
     assert items[0][2].changed.is_set()  # the scan sees it on whichever handle it holds
+
+
+def test_a_parent_folder_swapped_for_a_link_is_not_followed(tmp_path: Path) -> None:
+    inside, outside = tmp_path / "scan" / "sub", tmp_path / "outside"
+    for folder in (inside, outside):
+        folder.mkdir(parents=True)
+        (folder / "a.png").write_bytes(b"same bytes")
+    path = str((inside / "a.png").resolve())
+    handle = FileData.open(path)
+    assert handle.read() == b"same bytes"
+    (inside / "a.png").unlink()
+    inside.rmdir()
+    inside.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(OSError):
+        FileData.open(path)
+    with pytest.raises(SourceChanged):
+        handle.read()
