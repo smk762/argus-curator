@@ -147,6 +147,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, TextIO
 
+from argus_cortex.hashing import sha256_hex
 from argus_cortex.moderation import THINKING_MODES, GuardCheckFailed, SingGuardClient, rule_letter
 
 from argus_curator import crops, guard
@@ -468,7 +469,7 @@ def make_arms(policies: list[str], candidates: list[Candidate]) -> list[Arm]:
 
 
 def _sha(text: str | bytes) -> str:
-    return hashlib.sha256(text.encode() if isinstance(text, str) else text).hexdigest()
+    return sha256_hex(text.encode() if isinstance(text, str) else text)
 
 
 # Health, tags and a single generate answer are small; a runaway body is not loaded.

@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI calls argus-ci v1.4.0 (its new suite rules are in `.suite-rules-baseline.json`), and the sha256 helpers use
+  `argus_cortex.hashing` instead of local copies.
 - The watermark, EraX, pose, guard-judge and speech-to-text clients use cortex's public
   `moderation.transport` instead of the private `moderation._http`, and the watermark pre-flight check is cortex's `unreachable()`. Nothing changes for a caller.
 - **Breaking: Python 3.11 is dropped.** The minimum is 3.12, CI tests 3.12 and 3.13, and the container image runs on
