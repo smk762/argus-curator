@@ -47,6 +47,10 @@ class ScanStore:
         # (#217)}, held exactly as _embeddings is, under the same lock.
         self._voice_windows: dict[str, dict[str, Any]] = {}
         self._embeddings_lock = threading.Lock()
+        # A save's replace-then-hold and a delete's unlink-then-drop each run whole:
+        # a delete landing between a save's two steps would leave the vectors of a
+        # scan that is gone. Re-entrant, and always taken before _embeddings_lock.
+        self._write_lock = threading.RLock()
 
     def _hold_embeddings(self, summary: ScanSummary) -> None:
         """Keep *summary*'s embeddings, or prune the held ones to its rows.
@@ -96,11 +100,12 @@ class ScanStore:
         try:
             with tmp.open("x", encoding="utf-8") as fh:
                 fh.write(summary.model_dump_json(context=STORE_CONTEXT))
-            tmp.replace(path)
+            with self._write_lock:
+                tmp.replace(path)
+                self._hold_embeddings(summary)
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise
-        self._hold_embeddings(summary)
         return path
 
     def _temps(self, scan_id: str) -> list[Path]:
@@ -203,24 +208,26 @@ class ScanStore:
         # A save that failed part-way leaves this behind, and nothing else would remove it.
         for tmp in self._temps(scan_id):
             tmp.unlink(missing_ok=True)
-        existed = path.exists()
-        path.unlink(missing_ok=True)
-        with self._embeddings_lock:
-            self._embeddings.pop(scan_id, None)
-            self._voice_windows.pop(scan_id, None)
+        with self._write_lock:
+            existed = path.exists()
+            path.unlink(missing_ok=True)
+            with self._embeddings_lock:
+                self._embeddings.pop(scan_id, None)
+                self._voice_windows.pop(scan_id, None)
         # Last: if the snapshot would not go, the next start still knows to drop it.
         self._marker(scan_id).unlink(missing_ok=True)
         return existed
 
     def delete_all(self) -> int:
         """Remove every cached scan, half-written ones and markers included. Returns how many."""
-        with self._embeddings_lock:
-            self._embeddings.clear()
-            self._voice_windows.clear()
         count = 0
-        paths = [path for pattern in ("*.json", "*.json.tmp", "*.running") for path in self.cache_dir.glob(pattern)]
-        for path in paths:
-            with contextlib.suppress(FileNotFoundError):
-                path.unlink()
-                count += path.suffix == ".json"
+        with self._write_lock:
+            with self._embeddings_lock:
+                self._embeddings.clear()
+                self._voice_windows.clear()
+            paths = [path for pattern in ("*.json", "*.json.tmp", "*.running") for path in self.cache_dir.glob(pattern)]
+            for path in paths:
+                with contextlib.suppress(FileNotFoundError):
+                    path.unlink()
+                    count += path.suffix == ".json"
         return count
