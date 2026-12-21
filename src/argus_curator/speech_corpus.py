@@ -25,7 +25,6 @@ different sub-folders both take the row. ``blizzard.tsv`` maps them by path.
 from __future__ import annotations
 
 import csv
-import math
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
@@ -87,7 +86,7 @@ def under_18_label(age: str | None) -> bool:
         years = float(label)
     except ValueError:
         return True
-    return not (math.isfinite(years) and years >= 18)
+    return not 18 <= years <= 120  # a birth year or a 999 placeholder is not an age
 
 
 def _inside(root: Path, path: Path) -> Path | None:

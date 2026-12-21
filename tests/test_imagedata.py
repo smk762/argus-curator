@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 from pathlib import Path
 from typing import Any
 
@@ -116,3 +117,21 @@ def test_a_parent_folder_swapped_for_a_link_is_not_followed(tmp_path: Path) -> N
         FileData.open(path)
     with pytest.raises(SourceChanged):
         handle.read()
+
+
+def test_macos_opens_once_so_the_folders_above_need_only_search(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With ``O_NOFOLLOW_ANY`` no parent folder is opened, which would need read permission on it."""
+    path = tmp_path / "a.png"
+    path.write_bytes(b"bytes")
+    any_link, opened, real = 0x20000000, [], os.open
+
+    def spy(target: str, flags: int) -> int:
+        opened.append((target, flags))
+        return real(target, os.O_RDONLY)
+
+    monkeypatch.setattr(os, "O_NOFOLLOW_ANY", any_link, raising=False)
+    monkeypatch.setattr(os, "open", spy)
+    assert FileData.open(str(path)).read() == b"bytes"
+    assert opened == [(str(path), os.O_RDONLY | any_link)] * 2

@@ -28,6 +28,8 @@ class SourceChanged(OSError):
 
 def _open_no_links(path: str) -> int:
     """A read descriptor for *path*, refusing a symlink at any component, not only the last."""
+    if any_link := getattr(os, "O_NOFOLLOW_ANY", 0):  # macOS: one open, so the folders above need only search
+        return os.open(path, os.O_RDONLY | any_link)
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     if os.open not in os.supports_dir_fd:  # Windows: only what the flags give
         return os.open(path, flags)

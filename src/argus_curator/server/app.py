@@ -338,7 +338,7 @@ class _MinorBlockList:
                 continue
             for raw in (r.abs_path, str(Path(summary.folder) / r.rel_path)):
                 try:
-                    blocked.add(Path(raw).resolve())
+                    blocked.add(Path(os.path.realpath(raw)))  # no RuntimeError on a 3.12 loop
                 except (ValueError, OSError):
                     continue
         return frozenset(blocked)
@@ -356,7 +356,7 @@ class _MinorBlockList:
                     row.get("rel_path") and folder and str(Path(folder) / row["rel_path"]),
                 ):
                     if raw_path:
-                        blocked.add(Path(raw_path).resolve())
+                        blocked.add(Path(os.path.realpath(raw_path)))
         except Exception:
             return None
         return frozenset(blocked)

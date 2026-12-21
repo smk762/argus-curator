@@ -1179,8 +1179,8 @@ SPEECH_EXTS = {".wav", ".flac"}
 # fails any is rejected: ``reject_reason`` names the first and
 # ``failed_checks`` every one measured. ``unreadable``: not a WAV/FLAC clip the
 # scan can decode (``reject_detail`` says why). ``corpus_under_18``: the
-# corpus's own metadata marks the speaker as under 18 (a hard exclusion, never
-# configurable). ``cer`` needs an STT engine (argus-echo#4). ``language``: the
+# corpus's own metadata marks the speaker as under 18, or carries an age label
+# not recognised as an adult's (a hard exclusion, never configurable). ``cer`` needs an STT engine (argus-echo#4). ``language``: the
 # language-ID model disputes the corpus's language label (only with
 # ``SpeechConfig.reject_language_mismatch``; by default a dispute is flagged, not rejected).
 SpeechCheck = Literal[
