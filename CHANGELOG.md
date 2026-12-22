@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Deleting a cached scan (`DELETE /scan/{id}`, `POST /scans/purge`) while an image delete or a move export was
+  updating it could bring the scan back, or leave its embeddings held in memory. The two now wait for each other.
+
 ## [0.28.0] - 2026-12-21
 
 ### Fixed

@@ -1340,7 +1340,12 @@ def create_app(
         cancelled = gate.cancel()
         if cancelled is not None and not await asyncio.to_thread(gate.wait_idle, _PURGE_WAIT_S):
             raise HTTPException(status_code=409, detail="the running scan has not stopped yet; try again")
-        deleted = await asyncio.to_thread(store.delete_all)
+
+        def _delete_all() -> int:
+            with cache_lock:  # not between a row drop's reload and its save, which would bring a scan back
+                return store.delete_all()
+
+        deleted = await asyncio.to_thread(_delete_all)
         return {"cancelled": cancelled, "deleted": deleted}
 
     @app.delete("/scan/{scan_id}")
@@ -1353,7 +1358,12 @@ def create_app(
         active = gate.snapshot()
         if active is not None and active["scan_id"] == scan_id:
             raise HTTPException(status_code=409, detail="that scan is still running; stop it first")
-        if not await asyncio.to_thread(store.delete, scan_id):
+
+        def _delete() -> bool:
+            with cache_lock:  # not between a row drop's reload and its save, which would bring the scan back
+                return store.delete(scan_id)
+
+        if not await asyncio.to_thread(_delete):
             raise HTTPException(status_code=404, detail=f"unknown scan_id: {scan_id}")
         return {"scan_id": scan_id, "deleted": True}
 

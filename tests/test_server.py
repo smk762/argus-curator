@@ -2477,6 +2477,59 @@ def test_overlapping_saves_of_one_scan_each_use_their_own_temp_file(
     assert sorted(p.name for p in tmp_path.iterdir()) == ["s.v2.0123abcd.json.tmp"]
 
 
+def test_a_delete_during_a_save_leaves_no_embeddings_held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from argus_curator.models import ImageResult
+    from argus_curator.store import ScanStore
+
+    store = ScanStore(tmp_path)
+    summary = _summary("s", "/data/images", total=1)
+    summary.results = [ImageResult(rel_path="a.png", abs_path="/data/images/a.png", score=1.0, passed=True)]
+    summary.embeddings["a.png"] = [1.0, 0.0]
+    real_replace = Path.replace
+    deleting: list[threading.Thread] = []
+
+    def replace(self: Path, target: Path) -> Path:
+        # A delete from another thread arrives once the file is in place, before the vectors are held.
+        done = real_replace(self, target)
+        deleting.append(threading.Thread(target=store.delete, args=("s",)))
+        deleting[0].start()
+        deleting[0].join(timeout=0.5)
+        return done
+
+    monkeypatch.setattr(Path, "replace", replace)
+    store.save(summary)
+    deleting[0].join(timeout=10)
+    assert not deleting[0].is_alive()
+    assert store.load("s") is None and store.held_embeddings("s") == {}
+
+
+def test_deleting_a_scan_waits_for_a_row_delete_in_flight(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``DELETE /scan/{id}`` between a row delete's reload and its save must not have the save bring the scan back."""
+    from argus_curator import scanner
+
+    root, cache = _seed_delete_scan(tmp_path)
+    app = create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root), allow_delete=True)
+    client = TestClient(app)
+    real_drop = scanner.drop_results
+    deleting: list[threading.Thread] = []
+    answers: list[int] = []
+
+    def drop_results(*args: object, **kwargs: object) -> None:
+        if not deleting:
+            deleting.append(
+                threading.Thread(target=lambda: answers.append(TestClient(app).delete("/scan/scan").status_code))
+            )
+            deleting[0].start()
+            deleting[0].join(timeout=1.0)
+        real_drop(*args, **kwargs)
+
+    monkeypatch.setattr(scanner, "drop_results", drop_results)
+    assert client.post("/scan/scan/delete", json={"rel_path": "adult.png"}).status_code == 200
+    deleting[0].join(timeout=10)
+    assert answers == [200]
+    assert client.get("/scan/scan").status_code == 404
+
+
 def _store_with_a_killed_scan(cache: Path, scan_id: str = "killed") -> None:
     from argus_curator.store import ScanStore
 
