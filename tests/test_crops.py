@@ -261,3 +261,23 @@ def test_a_malformed_exif_block_rejects_the_image_not_the_scan(tmp_path: Path, t
     summary = _scan(tmp_path, CropConfig(enabled=True, boxes={"bad.jpg": CropBox(**_box(0, 0, 768, 768))}))
     (row,) = summary.results
     assert not row.passed and "cannot orient" in row.reject_reason
+
+
+@pytest.mark.parametrize("spelling", ["./marked.png", "sub/../marked.png", "sub//../marked.png"])
+def test_thumb_crops_non_canonical_paths(folder: Path, tmp_path: Path, spelling: str) -> None:
+    (folder / "sub").mkdir(exist_ok=True)
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(folder)))
+    body = client.post(
+        "/scan/folder",
+        json={"folder": "", "faces": {"enabled": False}, "nsfw": {"enabled": False}, "crops": {"enabled": True}},
+    ).json()
+
+    def size(path: str, **params: str) -> tuple[int, int]:
+        resp = client.get("/thumb", params={"path": path, **params})
+        assert resp.status_code == 200, resp.text
+        return Image.open(io.BytesIO(resp.content)).size
+
+    cropped = size("marked.png", scan_id=body["scan_id"])
+    plain = size("marked.png")
+    assert cropped != plain
+    assert size(spelling, scan_id=body["scan_id"]) == cropped

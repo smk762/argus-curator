@@ -1342,7 +1342,12 @@ def create_app(
         cancelled = gate.cancel()
         if cancelled is not None and not await asyncio.to_thread(gate.wait_idle, _PURGE_WAIT_S):
             raise HTTPException(status_code=409, detail="the running scan has not stopped yet; try again")
-        deleted = await asyncio.to_thread(store.delete_all)
+
+        def _delete_all() -> int:
+            with cache_lock:  # not between a row drop's reload and its save, which would bring a scan back
+                return store.delete_all()
+
+        deleted = await asyncio.to_thread(_delete_all)
         return {"cancelled": cancelled, "deleted": deleted}
 
     @app.delete("/scan/{scan_id}")
@@ -1355,7 +1360,12 @@ def create_app(
         active = gate.snapshot()
         if active is not None and active["scan_id"] == scan_id:
             raise HTTPException(status_code=409, detail="that scan is still running; stop it first")
-        if not await asyncio.to_thread(store.delete, scan_id):
+
+        def _delete() -> bool:
+            with cache_lock:  # not between a row drop's reload and its save, which would bring the scan back
+                return store.delete(scan_id)
+
+        if not await asyncio.to_thread(_delete):
             raise HTTPException(status_code=404, detail=f"unknown scan_id: {scan_id}")
         return {"scan_id": scan_id, "deleted": True}
 
@@ -1589,9 +1599,11 @@ def create_app(
         summary = store.load(scan_id) if scan_id else None
         if scan_id and summary is None:
             raise HTTPException(status_code=404, detail=f"unknown scan_id: {scan_id}")
-        target = _image_file(path, scan_id, _scan_root_or_400(summary) if summary else None)
+        root = _scan_root_or_400(summary) if summary else None
+        target = _image_file(path, scan_id, root)
         # A row's face boxes are of the frame the scan saw, so a viewer's thumbnail has to be that frame too.
-        box = next((r.crop for r in summary.results if r.rel_path == path), None) if summary else None
+        canonical = target.relative_to(root.resolve()).as_posix() if root is not None else path
+        box = next((r.crop for r in summary.results if r.rel_path == canonical), None) if summary else None
         # An under-18 exposed frame is blurred here, not only by the viewer, so the
         # bytes /thumb sends are never the unblurred frame.
         blur = await asyncio.to_thread(minor_block.blocked, target)

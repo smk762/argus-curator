@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A symlink loop on Python 3.12 no longer raises out of the server's containment check, and a
   `CURATOR_MAX_UPLOAD_MB` under one byte now stops the start.
 - On Python 3.12, a symlink loop at an under-18 exposed file no longer makes `/image` and `/thumb` refuse every file.
+- Deleting a cached scan (`DELETE /scan/{id}`, `POST /scans/purge`) while an image delete or a move export was
+  updating it could bring the scan back, or leave its embeddings held in memory. The two now wait for each other.
 
 ## [0.28.0] - 2026-12-21
 

@@ -266,3 +266,13 @@ def test_a_400_still_falls_back_to_fast_with_a_judge_configured() -> None:
     judge = _Judge(GuardResult(safe=False, rules=[CRIMES]))
     client = _client(GuardCheckFailed("SingGuard returned HTTP 400"), judge)
     assert client.check(b"x").thinking == "fast" and client.fell_back and judge.calls == []
+
+
+def test_malformed_judge_url_raises_model_unavailable_without_echoing_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(guard_judge.URL_ENV, "http://user:hunter2@[::1")
+    for call in (guard_judge.base_url, guard_judge.judge):
+        with pytest.raises(ModelUnavailable, match=guard_judge.URL_ENV) as exc:
+            call()
+        assert "hunter2" not in str(exc.value)
+        assert "[::1" not in str(exc.value)
+    assert guard_judge.self_hosted("http://[::1") is False

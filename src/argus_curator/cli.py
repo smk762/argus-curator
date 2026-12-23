@@ -475,7 +475,10 @@ def scan(
     drop_nsfw: bool = Option(
         False,
         "--drop-nsfw",
-        help="Reject images NudeNet reads as exposed (>= 0.2) before scenes, garments and SingGuard",
+        help=(
+            "Reject images NudeNet reads as exposed (fixed >= 0.2 threshold; ignores --nsfw-threshold/--nsfw-label) "
+            "before scenes, garments and SingGuard (needs NudeNet / --nudenet-url)"
+        ),
     ),
     drop_no_face: bool = Option(
         False, "--drop-no-face", help="Reject images with no face before scenes, garments and SingGuard (needs --faces)"
@@ -1529,7 +1532,8 @@ def _scan_speech(
             mos_text = f" mos={c.mos.ovrl:.2f}" if c.mos is not None else ""
             lang = ""
             if c.language_mismatch:
-                lang = f" language={c.language}?{c.language_predicted}({c.language_confidence:g})"
+                conf = f"({c.language_confidence:g})" if c.language_confidence is not None else ""
+                lang = f" language={c.language}?{c.language_predicted}{conf}"
             typer.echo(f"  {c.score:.3f} {tag:>5}  {c.rel_path}{snr}{mos_text}{lang}{why}")
 
     ScanStore().save(summary)

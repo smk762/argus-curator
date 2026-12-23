@@ -792,7 +792,7 @@
       "type": "object"
     },
     "CropBox": {
-      "description": "A crop in pixels of the image as displayed: after its EXIF orientation, ``right``/``bottom`` exclusive.\n\nRecorded beside a source as ``<image>.crop.json`` (``{\"left\": .., \"top\": ..,\n\"right\": .., \"bottom\": ..}``) or passed inline in :class:`CropConfig`. A box\nmust lie inside the frame and be non-empty; one that does not makes the\nimage a ``crop:`` reject rather than letting it through uncropped.",
+      "description": "A crop in pixels of the image as displayed: after its EXIF orientation, ``right``/``bottom`` exclusive.\n\nRecorded beside a source as ``<image>.crop.json`` (``{\"left\": .., \"top\": ..,\n\"right\": .., \"bottom\": ..}``) or passed inline in :class:`CropConfig`. A box\nmust lie inside the frame and be non-empty (``right > left`` and ``bottom > top``);\nJSON Schema cannot compare sibling fields, so validators and scanners enforce\nthe non-empty rule and make a box that breaks it a ``crop:invalid`` reject\nrather than letting it through uncropped.",
       "properties": {
         "bottom": {
           "exclusiveMinimum": 0,
