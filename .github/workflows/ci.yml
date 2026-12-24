@@ -17,8 +17,9 @@ permissions:
 
 jobs:
   ci:
-    uses: smk762/argus-ci/.github/workflows/python-ci.yml@02cc7ae59c58c1136a4e460f4baca9957fd49ff2 # v1.4.0
+    uses: smk762/argus-ci/.github/workflows/python-ci.yml@8d17285c69d4ae060e16d9a7b8d26e49abf1e41d # dev, dry run for v1.5.0
     with:
+      test-workers: 4
       python-versions: '["3.12", "3.13"]'
       test-extras: "dev,server,cli"
       post-test: "uv run --no-sync argus-curator schema --check"
