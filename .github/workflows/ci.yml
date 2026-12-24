@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   ci:
-    uses: smk762/argus-ci/.github/workflows/python-ci.yml@8d17285c69d4ae060e16d9a7b8d26e49abf1e41d # dev, dry run for v1.5.0
+    uses: smk762/argus-ci/.github/workflows/python-ci.yml@dede893964d6c0406293986960d6100953e4a984 # dev, v1.5.0 candidate
     with:
       test-workers: 4
       python-versions: '["3.12", "3.13"]'
@@ -27,4 +27,4 @@ jobs:
   suite-rules:
     # argus-ci suite rules: lint rules that each eliminate a finding class. New violations fail;
     # existing ones are in .suite-rules-baseline.json, which may only shrink.
-    uses: smk762/argus-ci/.github/workflows/suite-rules.yml@02cc7ae59c58c1136a4e460f4baca9957fd49ff2 # v1.4.0
+    uses: smk762/argus-ci/.github/workflows/suite-rules.yml@dede893964d6c0406293986960d6100953e4a984 # dev, v1.5.0 candidate
