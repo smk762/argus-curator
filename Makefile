@@ -23,8 +23,10 @@ fmt:  ## Auto-format with ruff
 	$(UV) run --no-sync ruff format src/ tests/
 	$(UV) run --no-sync ruff check --fix src/ tests/
 
+# pytest processes; TEST_WORKERS=0 runs one, for a debugger
+TEST_WORKERS ?= 4
 test:  ## Run pytest
-	$(UV) run --no-sync pytest --tb=short -q
+	$(UV) run --no-sync pytest --tb=short -q -n $(TEST_WORKERS)
 
 schema:  ## Regenerate the committed wire-contract JSON Schema
 	$(UV) run --no-sync argus-curator schema
