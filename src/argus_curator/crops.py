@@ -133,7 +133,12 @@ def crop_bytes(data: bytes, box: CropBox) -> bytes:
         src.load()
     except Exception as exc:
         raise CropError(f"failed (cannot open: {exc})") from exc
-    cropped = crop_image(src, box)
+    try:
+        cropped = crop_image(src, box)
+    except CropError:
+        raise
+    except Exception as exc:  # exif_transpose raises what a malformed EXIF block leads it to
+        raise CropError(f"failed (cannot orient: {exc})") from exc
     try:
         return _encode(src, cropped, data)
     except Exception as exc:

@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from argus_cortex.fs import safe_join
+
 __all__ = ["METADATA_COLUMNS", "METADATA_FILE", "BlizzardError", "Unpacked", "unpack"]
 
 METADATA_FILE = "blizzard.tsv"
@@ -95,7 +97,7 @@ def _write_new(folder: Path, name: str, data: bytes) -> Path:
     """Write *data* under *name*, or ``name_2``..., never over a file that exists."""
     stem, suffix, n = Path(name).stem, Path(name).suffix, 1
     while True:
-        path = folder / (name if n == 1 else f"{stem}_{n}{suffix}")
+        path = safe_join(folder, name if n == 1 else f"{stem}_{n}{suffix}")
         try:
             with path.open("xb") as fh:
                 fh.write(data)
@@ -144,7 +146,7 @@ def unpack(source: str | Path, dest: str | Path) -> Unpacked:
         raise BlizzardError(f"no such file or folder: {source}")
     if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
         raise BlizzardError(f"{dest} is not an empty folder")
-    shards = _shards(source)
+    shards = _shards(source)  # every one is recognised before anything is written
     import pyarrow.parquet as pq
 
     dest.mkdir(parents=True, exist_ok=True)
@@ -152,7 +154,7 @@ def unpack(source: str | Path, dest: str | Path) -> Unpacked:
     with (dest / METADATA_FILE).open("x", encoding="utf-8", newline="") as table:
         table.write("\t".join(METADATA_COLUMNS) + "\n")
         for path in shards:
-            with pq.ParquetFile(path) as shard:
+            with pq.ParquetFile(path) as shard:  # one open at a time
                 accent, audio_column, read = _layout(path, set(shard.schema_arrow.names))
                 folder = dest / accent
                 folder.mkdir(exist_ok=True)

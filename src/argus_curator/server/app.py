@@ -302,7 +302,7 @@ def _is_within(root: Path, candidate: Path) -> bool:
     """True when *candidate* is *root* or lies under it (both resolved)."""
     try:
         candidate, root = candidate.resolve(), root.resolve()
-    except (ValueError, OSError):
+    except (ValueError, OSError, RuntimeError):  # RuntimeError: a symlink loop on Python 3.12
         return False
     return candidate == root or root in candidate.parents
 
@@ -338,7 +338,7 @@ class _MinorBlockList:
                 continue
             for raw in (r.abs_path, str(Path(summary.folder) / r.rel_path)):
                 try:
-                    blocked.add(Path(raw).resolve())
+                    blocked.add(Path(os.path.realpath(raw)))  # no RuntimeError on a 3.12 loop
                 except (ValueError, OSError):
                     continue
         return frozenset(blocked)
@@ -356,7 +356,7 @@ class _MinorBlockList:
                     row.get("rel_path") and folder and str(Path(folder) / row["rel_path"]),
                 ):
                     if raw_path:
-                        blocked.add(Path(raw_path).resolve())
+                        blocked.add(Path(os.path.realpath(raw_path)))
         except Exception:
             return None
         return frozenset(blocked)
@@ -529,7 +529,9 @@ def _max_upload_bytes() -> int:
         mb = 0.0
     if not mb > 0 or mb == float("inf"):
         raise ValueError(f"{_MAX_UPLOAD_ENV} must be a positive number of MiB")
-    return int(mb * 1024 * 1024)
+    if (limit := int(mb * 1024 * 1024)) < 1:
+        raise ValueError(f"{_MAX_UPLOAD_ENV} must come to at least one byte")
+    return limit
 
 
 def _env_list(name: str) -> list[str]:

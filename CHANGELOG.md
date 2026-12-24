@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A speech clip whose corpus age label is present but not recognised as an adult's (`17 years`, `~16`, `nan`) is now
+  rejected as `corpus_under_18` instead of being read as adult. So is a number over 120 (a birth year, `999`).
+- A crop of an image with a malformed EXIF block rejects that image instead of failing the scan.
+- `blizzard-unpack` opens one parquet shard at a time, so a large dataset no longer runs out of file descriptors.
+- A scan no longer follows a symlink swapped into any parent folder of an image it is about to read.
+- A symlink loop on Python 3.12 no longer raises out of the server's containment check, and a
+  `CURATOR_MAX_UPLOAD_MB` under one byte now stops the start.
+- On Python 3.12, a symlink loop at an under-18 exposed file no longer makes `/image` and `/thumb` refuse every file.
 - Deleting a cached scan (`DELETE /scan/{id}`, `POST /scans/purge`) while an image delete or a move export was
   updating it could bring the scan back, or leave its embeddings held in memory. The two now wait for each other.
 

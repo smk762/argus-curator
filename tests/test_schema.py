@@ -212,7 +212,7 @@ def _schema_matches(value: object, schema: dict, defs: dict) -> bool:
     return "enum" not in schema or value in schema["enum"]
 
 
-def test_a_scan_profile_without_modality_matches_exactly_one_schema_branch() -> None:
+def test_a_scan_profile_without_modality_still_matches_the_schema() -> None:
     defs = wire_schema()["$defs"]
     profile = defs["ScanRequest"]["properties"]["target_profile"]
     assert _schema_matches({}, profile, defs)
