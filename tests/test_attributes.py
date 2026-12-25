@@ -557,17 +557,22 @@ def _race(fn, n: int = 8) -> list:
     """Call *fn* from *n* threads released together; return what each got."""
     import threading
 
-    start, out = threading.Barrier(n), []
+    start, out, errors = threading.Barrier(n), [], []
 
     def run() -> None:
         start.wait()
-        out.append(fn())
+        try:
+            out.append(fn())
+        except BaseException as exc:  # noqa: BLE001 — re-raise in test thread
+            errors.append(exc)
 
     threads = [threading.Thread(target=run) for _ in range(n)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
+    if errors:
+        raise errors[0]
     return out
 
 
@@ -585,13 +590,13 @@ def test_concurrent_callers_build_a_model_once(monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.setattr(runtime, "_SESSION_CACHE", {})
     monkeypatch.setattr(runtime, "_build_session", slow_build)
     sessions = _race(lambda: runtime.load_session(tmp_path / "m.onnx", ["CPUExecutionProvider"], missing_hint=""))
-    assert len(builds) == 1 and len({id(s) for s in sessions}) == 1
+    assert len(sessions) == 8 and len(builds) == 1 and len({id(s) for s in sessions}) == 1
 
     builds.clear()
     monkeypatch.setattr(faces, "_APP_CACHE", {})
     monkeypatch.setattr(faces, "_build_app", slow_build)
     apps = _race(lambda: faces._get_app(FaceConfig(enabled=True)))
-    assert len(builds) == 1 and len({id(a) for a in apps}) == 1
+    assert len(apps) == 8 and len(builds) == 1 and len({id(a) for a in apps}) == 1
 
 
 def test_insightface_get_is_serialized(monkeypatch: pytest.MonkeyPatch) -> None:

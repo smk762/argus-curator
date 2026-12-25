@@ -544,7 +544,7 @@ def recount_identities(clusters: list[FaceCluster], results: list[ImageResult]) 
 
     members_of: dict[str, list[tuple[str, FaceDetection]]] = {}
     for r in results:
-        if is_prefiltered(r):
+        if is_prefiltered(r) or (r.reject_reason or "").startswith("changed:"):
             continue
         for f in r.faces:
             if f.cluster_id is not None:

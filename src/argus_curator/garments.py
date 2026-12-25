@@ -92,6 +92,7 @@ def resize_size(width: int, height: int) -> tuple[int, int]:
         new_w, new_h = size, int(size * height / width)
     else:
         new_w, new_h = int(size * width / height), size
+    new_w, new_h = min(MAX_EDGE, new_w), min(MAX_EDGE, new_h)
     return max(MIN_EDGE, new_w - new_w % 16), max(MIN_EDGE, new_h - new_h % 16)
 
 
