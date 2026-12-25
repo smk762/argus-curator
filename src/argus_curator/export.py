@@ -643,16 +643,13 @@ def _post_manifest_to_lens(manifest_path: Path, caption_url: str) -> bool:
     if (problem := caption_url_problem(caption_url)) is not None:
         logger.warning("caption_handoff_failed", host=host, error=problem)
         return False
+    from argus_cortex.net import fetch
+    from argus_cortex.peers import peer_auth_headers
+
     try:
         import httpx
     except Exception:
         logger.warning("caption_handoff_skipped", reason="httpx not installed")
-        return False
-    try:
-        from argus_cortex.net import fetch
-        from argus_cortex.peers import peer_auth_headers
-    except Exception:
-        logger.warning("caption_handoff_skipped", reason="argus-cortex>=0.8 (argus_cortex.net) not installed")
         return False
     try:
         # httpx encodes the multipart body; fetch sends it.

@@ -143,15 +143,8 @@ def test_tag_images_disabled_is_a_no_op(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_fetch_weights_refuses_a_bad_download(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    class _Resp(io.BytesIO):
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc) -> None:
-            self.close()
-
     monkeypatch.setattr(scenes, "MODEL_DIR", tmp_path)
-    monkeypatch.setattr(scenes.urllib.request, "urlopen", lambda url, timeout: _Resp(b"tampered"))
+    monkeypatch.setattr(scenes.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(b"tampered"))
     with pytest.raises(runtime.ModelUnavailable, match="does not match the pinned sha256"):
         scenes.fetch_weights("resnet18")
     assert not any(tmp_path.rglob("*.pth.tar*"))  # nothing unverified left behind

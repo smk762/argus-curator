@@ -212,17 +212,6 @@ def _points(arr: object, dims: int) -> list[list[float]] | None:
     return [[round(float(v), 2) for v in row[:dims]] for row in a]
 
 
-def _centrality(bbox_xywh: list[float], w: int, h: int) -> float:
-    """How central a face is (1 = dead centre) — used to pick the primary face."""
-    if w <= 0 or h <= 0:
-        return 0.0
-    cx = bbox_xywh[0] + bbox_xywh[2] / 2.0
-    cy = bbox_xywh[1] + bbox_xywh[3] / 2.0
-    dx = abs(cx - w / 2.0) / (w / 2.0)
-    dy = abs(cy - h / 2.0) / (h / 2.0)
-    return max(0.0, 1.0 - (dx + dy) / 2.0)
-
-
 def _cluster_embeddings(embeddings: np.ndarray, eps: float) -> list[int]:
     """Cluster L2-normalised embeddings by cosine distance.
 
@@ -577,7 +566,7 @@ def _detect_one(
             landmarks=FaceLandmarks(kps=kps, landmark_3d_68=lmk) if kps or lmk else None,
         )
         embeddings.append(np.asarray(emb, dtype=np.float32))
-        meta.append((rel, kept, bbox, det_score, _centrality(bbox, w, h), area))
+        meta.append((rel, kept, bbox, det_score, 0.0, area))
         r.faces.append(detection)
         kps_by_face.append(getattr(face, "kps", None))
         kept += 1

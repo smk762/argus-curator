@@ -206,8 +206,6 @@ def select_diverse(
     remaining = list(range(len(candidates)))
 
     for _ in range(n):
-        if not remaining:
-            break
         best_idx, best_val = None, -1.0
         for i in remaining:
             score_norm = quality[i]

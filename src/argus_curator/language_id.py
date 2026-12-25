@@ -47,6 +47,7 @@ from argus_curator.runtime import (
     onnxruntime_available,
     providers,
     sha256,
+    softmax,
 )
 
 MODEL_ENV = "ARGUS_CURATOR_LID_MODEL"
@@ -349,8 +350,7 @@ def predict(session, batch: np.ndarray) -> np.ndarray:
     out = out.reshape(len(batch), -1)
     if out.shape[1] != N_LANGUAGES:
         raise ValueError(f"the language-ID model gave {out.shape[1]} classes, not {N_LANGUAGES}")
-    probs = np.exp(out - out.max(axis=1, keepdims=True))
-    probs /= probs.sum(axis=1, keepdims=True)
+    probs = softmax(out)
     return probs.mean(axis=0)
 
 

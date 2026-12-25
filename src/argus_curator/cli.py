@@ -1647,15 +1647,15 @@ def fairface_convert(
     Download the weights from the FairFace repo (github.com/dchen236/FairFace,
     CC BY 4.0). Needs: pip install argus-curator[fairface-convert]
     """
-    from argus_curator.attributes import AttributesUnavailable
     from argus_curator.fairface import export_onnx, model_path
+    from argus_curator.runtime import ModelUnavailable
 
     if not weights.is_file():
         typer.echo(f"Error: not a file: {weights}", err=True)
         raise typer.Exit(1)
     try:
         written = export_onnx(weights, output or model_path())
-    except AttributesUnavailable as exc:
+    except ModelUnavailable as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc
     typer.echo(f"Wrote FairFace ONNX model -> {written}")
@@ -1673,13 +1673,13 @@ def mivolo_convert(
     Weights: huggingface.co/iitolstykh/mivolo_v2 (Apache-2.0), pinned by commit
     and sha256. Needs: pip install argus-curator[mivolo-convert]
     """
-    from argus_curator.attributes import AttributesUnavailable
     from argus_curator.mivolo import export_onnx, fetch_weights, model_path
+    from argus_curator.runtime import ModelUnavailable
 
     try:
         source = weights or fetch_weights()
         written = export_onnx(source, output or model_path())
-    except AttributesUnavailable as exc:
+    except ModelUnavailable as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc
     typer.echo(f"Wrote MiVOLO ONNX model -> {written}")

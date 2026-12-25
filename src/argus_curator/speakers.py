@@ -30,13 +30,13 @@ with it. A cluster's centroid is a voiceprint, so it is never stored either.
 
 from __future__ import annotations
 
-import threading
 import urllib.request
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
+from argus_cortex.hashing import sha256_cached
 
 from argus_curator.dnsmos import resample
 from argus_curator.models import ClipResult, SpeakerCluster
@@ -85,9 +85,6 @@ SECOND_VOICE_RUN = 1
 # Reassignment passes after the first clustering pass.
 REFINE_PASSES = 3
 
-_verified: dict[tuple[str, int, float], bool] = {}
-_verified_lock = threading.Lock()
-
 
 def model_path() -> Path:
     """Where the speaker-embedding ONNX model is read from."""
@@ -110,24 +107,16 @@ def problem() -> str | None:
 
 
 def _verify(path: Path) -> None:
-    """Refuse a model that is not the pinned file. Hashed once per (path, size, mtime)."""
+    """Refuse a model that is not the pinned file (cached via ``argus_cortex.hashing.sha256_cached``)."""
     try:
-        stat = path.stat()
+        digest = sha256_cached(path)
     except OSError as exc:
         raise ModelUnavailable(
             f"speaker model not found. Fetch it with `argus-curator speaker-fetch` or set {MODEL_ENV}."
         ) from exc
-    key = (str(path), stat.st_size, stat.st_mtime)
-    with _verified_lock:
-        if _verified.get(key):
-            return
-        digest = sha256(path)
-        if digest != MODEL_SHA256:
-            # Names neither the path nor the URL: this reaches a client.
-            raise ModelUnavailable(
-                f"the speaker model is not the pinned file (sha256 {digest[:12]}..., see {MODEL_ENV})"
-            )
-        _verified[key] = True
+    if digest != MODEL_SHA256:
+        # Names neither the path nor the URL: this reaches a client.
+        raise ModelUnavailable(f"the speaker model is not the pinned file (sha256 {digest[:12]}..., see {MODEL_ENV})")
 
 
 def get_session(device: str):
