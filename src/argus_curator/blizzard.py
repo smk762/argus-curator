@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import os
 import re
-import tempfile
+import secrets
 from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath
 from typing import Any
@@ -99,8 +99,10 @@ def _write_new(folder: Path, name: str, data: bytes) -> Path:
     """Write *data* under *name*, or ``name_2``..., never over a file that exists."""
     rel = PurePath(name)
     first = safe_join(folder, name)
-    fd, tmp_name = tempfile.mkstemp(dir=first.parent, prefix=f".{rel.name}.", suffix=".tmp")
-    tmp = Path(tmp_name)
+    tmp = first.with_name(f".{secrets.token_hex(16)}.tmp")
+    # Not mkstemp: its 0600 would stay on the linked clip, and another user's trainer reads it.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(tmp, flags, 0o666)
     try:
         try:
             fh = os.fdopen(fd, "wb")
