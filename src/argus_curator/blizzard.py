@@ -19,9 +19,11 @@ What the labels mean, and don't:
 
 from __future__ import annotations
 
+import os
 import re
+import tempfile
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePath, PurePosixPath
 from typing import Any
 
 from argus_cortex.fs import safe_join
@@ -95,15 +97,28 @@ def _suffix(audio: object) -> str | None:
 
 def _write_new(folder: Path, name: str, data: bytes) -> Path:
     """Write *data* under *name*, or ``name_2``..., never over a file that exists."""
-    stem, suffix, n = Path(name).stem, Path(name).suffix, 1
-    while True:
-        path = safe_join(folder, name if n == 1 else f"{stem}_{n}{suffix}")
+    rel = PurePath(name)
+    first = safe_join(folder, name)
+    fd, tmp_name = tempfile.mkstemp(dir=first.parent, prefix=f".{rel.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
         try:
-            with path.open("xb") as fh:
-                fh.write(data)
-            return path
-        except FileExistsError:
-            n += 1
+            fh = os.fdopen(fd, "wb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with fh:
+            fh.write(data)
+        n = 1
+        while True:
+            path = first if n == 1 else safe_join(folder, str(rel.with_name(f"{rel.stem}_{n}{rel.suffix}")))
+            try:
+                os.link(tmp, path)
+                return path
+            except FileExistsError:
+                n += 1
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _shards(source: Path) -> list[Path]:

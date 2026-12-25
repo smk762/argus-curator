@@ -2509,7 +2509,7 @@ def test_a_delete_during_a_save_leaves_no_embeddings_held(tmp_path: Path, monkey
 
 
 def test_deleting_a_scan_waits_for_a_row_delete_in_flight(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """``DELETE /scan/{id}`` between a row delete's reload and its save must not have the save bring the scan back."""
+    """``DELETE /scan/{id}`` waits on ``cache_lock`` for an in-flight row delete, so the save never revives it."""
     from argus_curator import scanner
 
     root, cache = _seed_delete_scan(tmp_path)
@@ -2525,14 +2525,43 @@ def test_deleting_a_scan_waits_for_a_row_delete_in_flight(tmp_path: Path, monkey
                 threading.Thread(target=lambda: answers.append(TestClient(app).delete("/scan/scan").status_code))
             )
             deleting[0].start()
-            deleting[0].join(timeout=1.0)
+            # Give DELETE a moment to reach cache_lock; it must stay blocked until drop+save completes.
+            deleting[0].join(timeout=0.1)
+            assert deleting[0].is_alive() and answers == []
         real_drop(*args, **kwargs)
 
     monkeypatch.setattr(scanner, "drop_results", drop_results)
     assert client.post("/scan/scan/delete", json={"rel_path": "adult.png"}).status_code == 200
     deleting[0].join(timeout=10)
+    assert not deleting[0].is_alive()
     assert answers == [200]
     assert client.get("/scan/scan").status_code == 404
+
+
+def test_store_delete_skips_temp_file_of_in_flight_save(tmp_path: Path) -> None:
+    """``ScanStore.delete`` must not unlink the temp file of a save still writing."""
+    from argus_curator.store import ScanStore
+
+    store = ScanStore(tmp_path)
+    summary = _summary("s", "/data", total=1)
+    store.save(summary)
+    real_dump = summary.model_dump_json
+    called = False
+
+    def dump_and_delete(*args: object, **kwargs: object) -> str:
+        nonlocal called
+        if not called:
+            called = True
+            # Runs while save() holds its open temp file and before tmp.replace(path).
+            store.delete("s")
+        return real_dump(*args, **kwargs)
+
+    object.__setattr__(summary, "model_dump_json", dump_and_delete)
+    # On dev without _in_flight_temps tracking, delete() unlinks the temp file
+    # and save()'s tmp.replace(path) raises FileNotFoundError.
+    store.save(summary)
+    assert called
+    assert store.load("s") is not None
 
 
 def _store_with_a_killed_scan(cache: Path, scan_id: str = "killed") -> None:

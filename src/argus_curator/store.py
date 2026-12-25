@@ -51,6 +51,9 @@ class ScanStore:
         # a delete landing between a save's two steps would leave the vectors of a
         # scan that is gone. Re-entrant, and always taken before _embeddings_lock.
         self._write_lock = threading.RLock()
+        # Temp files owned by saves still in flight, guarded by _write_lock, so
+        # delete() never unlinks a temp file a concurrent save is about to replace.
+        self._in_flight_temps: set[Path] = set()
 
     def _hold_embeddings(self, summary: ScanSummary) -> None:
         """Keep *summary*'s embeddings, or prune the held ones to its rows.
@@ -97,6 +100,8 @@ class ScanStore:
         # writer has its own temp file: two saves of one scan (a running scan's
         # snapshot and a delete, say) must not write into, or move, each other's.
         tmp = self.cache_dir / f"{path.stem}.{uuid.uuid4().hex}.json.tmp"
+        with self._write_lock:
+            self._in_flight_temps.add(tmp)
         try:
             with tmp.open("x", encoding="utf-8") as fh:
                 fh.write(summary.model_dump_json(context=STORE_CONTEXT))
@@ -106,6 +111,9 @@ class ScanStore:
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise
+        finally:
+            with self._write_lock:
+                self._in_flight_temps.discard(tmp)
         return path
 
     def _temps(self, scan_id: str) -> list[Path]:
@@ -205,10 +213,12 @@ class ScanStore:
 
     def delete(self, scan_id: str) -> bool:
         path = self._path(scan_id)
-        # A save that failed part-way leaves this behind, and nothing else would remove it.
-        for tmp in self._temps(scan_id):
-            tmp.unlink(missing_ok=True)
         with self._write_lock:
+            # A save that failed part-way leaves this behind, and nothing else would remove it.
+            # Skip temp files owned by a save still in flight so it cannot raise FileNotFoundError.
+            for tmp in self._temps(scan_id):
+                if tmp not in self._in_flight_temps:
+                    tmp.unlink(missing_ok=True)
             existed = path.exists()
             path.unlink(missing_ok=True)
             with self._embeddings_lock:

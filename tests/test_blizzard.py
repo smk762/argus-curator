@@ -190,3 +190,49 @@ def test_unpack_opens_and_closes_one_parquet_shard_at_a_time(tmp_path: Path, mon
     done = unpack(source, tmp_path / "clips")
     assert (done.clips, done.skipped) == (3, 0)
     assert state == {"open_now": 0, "peak_open": 1, "opened": 3, "closed": 3}
+
+
+def test_write_new_preserves_parent_directory_on_collision(tmp_path: Path) -> None:
+    folder = tmp_path / "out"
+    (folder / "batch").mkdir(parents=True)
+    first = _write_new(folder, "batch/clip.wav", b"one")
+    second = _write_new(folder, "batch/clip.wav", b"two")
+    assert first == folder / "batch" / "clip.wav"
+    assert second == folder / "batch" / "clip_2.wav"
+    assert first.read_bytes() == b"one"
+    assert second.read_bytes() == b"two"
+
+
+def test_write_new_failed_write_leaves_no_partial_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    folder = tmp_path / "out"
+    folder.mkdir()
+    real_fdopen = os.fdopen
+
+    class _FailingWriter:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def write(self, data: bytes) -> int:
+            self._inner.write(data[:2])
+            raise OSError("disk full")
+
+        def __enter__(self) -> _FailingWriter:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            self._inner.close()
+
+    def failing_fdopen(fd: int, *args: Any, **kwargs: Any) -> Any:
+        return _FailingWriter(real_fdopen(fd, *args, **kwargs))
+
+    monkeypatch.setattr(os, "fdopen", failing_fdopen)
+    with pytest.raises(OSError, match="disk full"):
+        _write_new(folder, "clip.wav", b"full-payload")
+    assert list(folder.iterdir()) == []
+
+    monkeypatch.undo()
+    written = _write_new(folder, "clip.wav", b"full-payload")
+    assert written == folder / "clip.wav"
+    assert written.read_bytes() == b"full-payload"

@@ -135,3 +135,31 @@ def test_macos_opens_once_so_the_folders_above_need_only_search(
     monkeypatch.setattr(os, "open", spy)
     assert FileData.open(str(path)).read() == b"bytes"
     assert opened == [(str(path), os.O_RDONLY | any_link)] * 2
+
+
+def test_open_no_links_refuses_filesystem_root() -> None:
+    from argus_curator.imagedata import _open_no_links
+
+    with pytest.raises(IsADirectoryError):
+        _open_no_links("/")
+
+
+def test_open_no_links_windows_fallback_refuses_intermediate_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+
+    from argus_curator.imagedata import _open_no_links
+
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    target = real_dir / "a.png"
+    target.write_bytes(b"secret")
+    link_dir = tmp_path / "link"
+    link_dir.symlink_to(real_dir, target_is_directory=True)
+
+    monkeypatch.setattr(os, "O_NOFOLLOW_ANY", 0, raising=False)
+    monkeypatch.setattr(os, "supports_dir_fd", frozenset())
+    with pytest.raises(OSError) as exc:
+        _open_no_links(str(link_dir / "a.png"))
+    assert exc.value.errno == errno.ELOOP
