@@ -288,3 +288,28 @@ def test_two_export_destinations_are_refused_before_anything_moves(
     assert "Scanning" not in result.output
     assert sorted(p.relative_to(dataset) for p in dataset.rglob("*")) == before
     assert not (tmp_path / "move").exists()
+
+
+def test_scan_refuses_consent_before_transferring_files(
+    dataset: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from argus_curator import consent, export
+
+    dest = tmp_path / "exported"
+    csv_out = tmp_path / "report.csv"
+    exported: list[bool] = []
+
+    def fake_gate(req: object, summary: object) -> None:
+        raise consent.ConsentRefused("release revoked")
+
+    def fake_export(summary: object, req: object) -> None:
+        exported.append(True)
+        raise AssertionError("export_selection must not run when consent is refused")
+
+    monkeypatch.setattr(consent, "face_source_gate", fake_gate)
+    monkeypatch.setattr(export, "export_selection", fake_export)
+    result = runner.invoke(app, ["scan", str(dataset), "--copy-to", str(dest), "--csv", str(csv_out)])
+    assert result.exit_code == 2, result.output
+    assert "consent refused" in result.output
+    assert exported == []
+    assert not dest.exists()

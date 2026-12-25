@@ -1168,8 +1168,8 @@ def scan(
         from argus_curator.consent import ConsentRefused, face_source_gate
 
         try:
+            gate = face_source_gate(req, summary)
             result = export_selection(summary, req) if dest is not None else None
-            gate = face_source_gate(req, summary) if csv_out else None
         except ConsentRefused as exc:
             typer.echo(f"Error: consent refused: {exc}", err=True)
             raise typer.Exit(2) from exc

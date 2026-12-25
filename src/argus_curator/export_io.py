@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import structlog
+from argus_cortex.fs import write_atomic
 
 from argus_curator.models import ExportMode, ImageResult
 
@@ -190,40 +191,33 @@ def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
         shutil.copy2(src, dst)
 
 
+def _umask() -> int:
+    """The process umask, read without changing it where the OS allows (Linux ``/proc``)."""
+    try:
+        for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
+            if line.startswith("Umask:"):
+                return int(line.split()[1], 8)
+    except (OSError, ValueError, IndexError):
+        pass  # no /proc: read it the portable way below
+    mask = os.umask(0o022)
+    os.umask(mask)
+    return mask
+
+
 def write_text_atomically(path: Path, text: str, *, newline: str | None = None) -> None:
     """Write *text* to *path* through a fresh temp file and a rename; a failure leaves *path* as it was.
 
-    The temp file gets a random name opened ``O_EXCL | O_NOFOLLOW``, so a link
-    planted at it is never written through, and ``os.replace`` swaps a link at
-    *path* for the file rather than following it. The data is fsynced before
-    the rename and the directory after it, so a crash leaves the old file or
-    the new one, never an empty or partial *path*.
+    Delegates to :func:`argus_cortex.fs.write_atomic`, which writes bytes
+    directly (no platform newline translation, matching ``newline=""``). Its temp
+    file is created exclusively under a random name, so a link planted at one is never
+    written through. The file gets the permissions a plain create would, not the
+    temp file's ``0o600``: another user's trainer reads the export.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o666)
-    try:
-        # newline="" keeps a CSV's \r\n from being translated again on Windows.
-        with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-    # The rename is a directory entry: sync the directory too. Best effort, since
-    # Windows cannot open one and some filesystems refuse; the data is already down.
-    try:
-        dir_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-    except OSError:
-        return
-    try:
-        os.fsync(dir_fd)
-    except OSError:
-        pass
-    finally:
-        os.close(dir_fd)
+    # write_atomic encodes str to UTF-8 and writes in binary mode ("wb"), so
+    # callers passing newline="" (e.g. CSV with explicit \r\n) are never double-translated.
+    payload = text if newline in (None, "") else text.replace("\n", newline)
+    write_atomic(path, payload, encoding="utf-8", mode=0o666 & ~_umask())
 
 
 # A spreadsheet reads a cell starting with one of these as a formula (or DDE).
