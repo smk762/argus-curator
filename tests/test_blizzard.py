@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -203,9 +204,20 @@ def test_write_new_preserves_parent_directory_on_collision(tmp_path: Path) -> No
     assert second.read_bytes() == b"two"
 
 
-def test_write_new_failed_write_leaves_no_partial_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import os
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+def test_an_unpacked_clip_gets_the_permissions_a_plain_create_would(tmp_path: Path) -> None:
+    dest, plain = tmp_path / "clips", tmp_path / "plain"
+    shard = _shard(tmp_path / "train-0.parquet", [_falar("a.wav", _wav(tmp_path))])
+    before = os.umask(0o027)  # not a mode either writer could have hard-coded
+    try:
+        plain.touch()
+        assert unpack(shard, dest).clips == 1
+    finally:
+        os.umask(before)
+    assert (dest / "european" / "a.wav").stat().st_mode == plain.stat().st_mode
 
+
+def test_write_new_failed_write_leaves_no_partial_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     folder = tmp_path / "out"
     folder.mkdir()
     real_fdopen = os.fdopen

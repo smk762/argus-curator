@@ -13,6 +13,8 @@ import hashlib
 import os
 import secrets
 import shutil
+import stat
+import tempfile
 import unicodedata
 from collections import Counter
 from collections.abc import Callable
@@ -192,16 +194,19 @@ def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
 
 
 def _umask() -> int:
-    """The process umask, read without changing it where the OS allows (Linux ``/proc``)."""
+    """The process umask, never changed to read it: another thread may be creating a file meanwhile."""
     try:
         for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
             if line.startswith("Umask:"):
                 return int(line.split()[1], 8)
     except (OSError, ValueError, IndexError):
-        pass  # no /proc: read it the portable way below
-    mask = os.umask(0o022)
-    os.umask(mask)
-    return mask
+        pass  # no /proc: see what a create is left with
+    with tempfile.TemporaryDirectory(prefix="argus-umask-") as folder:
+        fd = os.open(Path(folder) / "probe", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o777)
+        try:
+            return 0o777 & ~stat.S_IMODE(os.fstat(fd).st_mode)
+        finally:
+            os.close(fd)
 
 
 def write_text_atomically(path: Path, text: str, *, newline: str | None = None) -> None:
