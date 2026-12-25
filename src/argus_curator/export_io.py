@@ -191,17 +191,33 @@ def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
         shutil.copy2(src, dst)
 
 
+def _umask() -> int:
+    """The process umask, read without changing it where the OS allows (Linux ``/proc``)."""
+    try:
+        for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
+            if line.startswith("Umask:"):
+                return int(line.split()[1], 8)
+    except (OSError, ValueError, IndexError):
+        pass  # no /proc: read it the portable way below
+    mask = os.umask(0o022)
+    os.umask(mask)
+    return mask
+
+
 def write_text_atomically(path: Path, text: str, *, newline: str | None = None) -> None:
     """Write *text* to *path* through a fresh temp file and a rename; a failure leaves *path* as it was.
 
     Delegates to :func:`argus_cortex.fs.write_atomic`, which writes bytes
-    directly (no platform newline translation, matching ``newline=""``).
+    directly (no platform newline translation, matching ``newline=""``). Its temp
+    file is created exclusively under a random name, so a link planted at one is never
+    written through. The file gets the permissions a plain create would, not the
+    temp file's ``0o600``: another user's trainer reads the export.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     # write_atomic encodes str to UTF-8 and writes in binary mode ("wb"), so
     # callers passing newline="" (e.g. CSV with explicit \r\n) are never double-translated.
     payload = text if newline in (None, "") else text.replace("\n", newline)
-    write_atomic(path, payload, encoding="utf-8")
+    write_atomic(path, payload, encoding="utf-8", mode=0o666 & ~_umask())
 
 
 # A spreadsheet reads a cell starting with one of these as a formula (or DDE).

@@ -31,9 +31,7 @@ class SourceChanged(OSError):
 def _check_no_links(abs_path: Path) -> None:
     """Refuse symlinks and Windows reparse points (junctions) in any component."""
     reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-    cur = Path(abs_path.parts[0])
-    for part in abs_path.parts[1:]:
-        cur = cur / part
+    for cur in (*reversed(abs_path.parents[:-1]), abs_path):  # every component below the root, topmost first
         st = os.lstat(cur)
         if stat.S_ISLNK(st.st_mode) or (reparse and getattr(st, "st_file_attributes", 0) & reparse):
             raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(cur))
