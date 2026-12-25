@@ -625,7 +625,7 @@ def scan(
             "--garments": garments,
             "--embeddings": embeddings,
             "--crops": crops or detect_watermarks,
-            "--guard": guard,
+            "--guard/--no-guard": guard is not None,
             "--drop-*": drop_nsfw or drop_no_face or drop_no_age or drop_junk,
             "--profile-fit/--junk-check": profile_fit or junk_check,
             "--xmp": xmp or xmp_sources,
@@ -1004,7 +1004,7 @@ def scan(
         if not guard_mod.configured():
             typer.echo(f"Error: --guard needs a SingGuard server (--singguard-url or {guard_mod.URL_ENV})", err=True)
             raise typer.Exit(1)
-    elif export_req.guard_unsafe or export_req.guard_rules:
+    elif export_req.guard_unsafe or export_req.guard_rules or export_req.guard_policies:
         why = "--no-guard was given" if guard is False else f"no SingGuard server is configured ({guard_mod.URL_ENV})"
         typer.echo(f"Error: SingGuard filters need the SingGuard check, but {why}", err=True)
         raise typer.Exit(1)
