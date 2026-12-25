@@ -22,6 +22,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Curator's variables are all `ARGUS_CURATOR_*` now, declared in `argus_curator.declared`, and `.env.example` is
+  generated from them (smk762/argus-cortex#409). **The old names still work** and log a deprecation warning once:
+  `CURATOR_ALLOW_MOVE`, `CURATOR_ALLOW_DELETE`, `CURATOR_DEVMODE`, `CURATOR_CORS_ORIGINS`, `CURATOR_TRUSTED_HOSTS`,
+  `CURATOR_MAX_UPLOAD_MB`, `CURATOR_CACHE_DIR` and `CURATOR_CAPTION_ALLOWED_HOSTS` keep their suffix;
+  `CURATOR_SOURCE_PATH` is `ARGUS_CURATOR_SCAN_ROOT` and `CURATOR_EXPORT_PATH` is `ARGUS_CURATOR_EXPORT_ROOT`. When
+  both are set, the new name wins.
+- Every curator setting is now read from the suite file too, after the environment. Before, only the server URLs, the
+  API token and the on/off flags were, so a line there that had no effect on, say, `ARGUS_CURATOR_MINOR_EXPOSED` or a
+  model path now has one. A value left blank in `.env` also falls through to it.
+- `docker-compose.yaml` sets the new names in the container and reads either from `.env`. **A compose override file
+  that sets `CURATOR_SOURCE_PATH`, `CURATOR_EXPORT_PATH` or `CURATOR_CACHE_DIR` must use the new name**, or
+  `docker-compose.yaml`'s own value wins.
 - CI calls argus-ci v1.5.0 and runs the tests in four processes (`test-workers: 4`), so a PR waits less for them.
 
 ## [0.28.0] - 2026-12-21

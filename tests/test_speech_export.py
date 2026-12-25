@@ -1391,7 +1391,7 @@ def test_cli_speech_scan_clusters_speakers(
 
     from argus_curator.cli import app
 
-    monkeypatch.setenv("CURATOR_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("ARGUS_CURATOR_CACHE_DIR", str(tmp_path / "cache"))
     root = _corpus(tmp_path / "corpus", SPEAKERS[:3])
     out = tmp_path / "summary.json"
     result = CliRunner().invoke(app, ["scan", str(root), "--modality", "speech", "--speakers", "--json", str(out)])

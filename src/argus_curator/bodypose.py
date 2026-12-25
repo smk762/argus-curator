@@ -33,7 +33,6 @@ from __future__ import annotations
 import io
 import json
 import math
-import os
 import re
 import time
 import urllib.error
@@ -47,10 +46,12 @@ import structlog
 from argus_cortex.moderation.transport import CheckFailed, request_json, service_url, sibling_url
 from argus_cortex.peers import peer_auth_headers
 from argus_cortex.pose_wire import PoseLabels, PoseResult, PoseSetStats
+from argus_cortex.settings import Setting
 from argus_cortex.wire import VersionError
 from PIL import Image
 from pydantic import BaseModel, ValidationError
 
+from argus_curator import declared
 from argus_curator.imagedata import ImageData
 from argus_curator.models import (
     BodyArms,
@@ -69,13 +70,12 @@ from argus_curator.selection import primary_face
 
 logger = structlog.get_logger()
 
-URL_ENV = "ARGUS_CURATOR_PUPPET_URL"
-TIMEOUT_ENV = "ARGUS_CURATOR_PUPPET_TIMEOUT"
-WORKERS_ENV = "ARGUS_CURATOR_PUPPET_WORKERS"
+URL_ENV = declared.PUPPET_URL.name
+WORKERS_ENV = declared.PUPPET_WORKERS.name
 # Puppet's own caps on one /stats set (ARGUS_PUPPET_MAX_SET_RESULTS, ARGUS_PUPPET_MAX_JSON_BYTES):
 # set these to match a server that lowered them. A scan over either is not clustered.
-MAX_SET_ENV = "ARGUS_CURATOR_PUPPET_MAX_SET"
-MAX_JSON_ENV = "ARGUS_CURATOR_PUPPET_MAX_JSON_BYTES"
+MAX_SET_ENV = declared.PUPPET_MAX_SET.name
+MAX_JSON_ENV = declared.PUPPET_MAX_JSON_BYTES.name
 DEFAULT_TIMEOUT = 60.0
 # Puppet admits ARGUS_PUPPET_POSE_CONCURRENCY (default 2) /pose calls at once and answers the rest 503.
 DEFAULT_WORKERS = 2
@@ -282,7 +282,9 @@ class PuppetClient:
 
 
 PEER = "puppet"
-SERVICE = RemoteService(PEER, URL_ENV, TIMEOUT_ENV, WORKERS_ENV, PuppetClient, DEFAULT_TIMEOUT, DEFAULT_WORKERS)
+SERVICE = RemoteService(
+    PEER, URL_ENV, declared.PUPPET_TIMEOUT, declared.PUPPET_WORKERS, PuppetClient, DEFAULT_TIMEOUT, DEFAULT_WORKERS
+)
 
 
 def client() -> PuppetClient | None:
@@ -304,9 +306,9 @@ def resolve_enabled(cfg: PoseConfig) -> bool:
     return cfg.enabled if cfg.enabled is not None else configured()
 
 
-def _int_env(name: str, default: int) -> int:
+def _positive_int(setting: Setting, default: int) -> int:
     try:
-        value = int(os.environ.get(name, ""))
+        value = int(setting.get() or "")
     except ValueError:
         return default
     return value if value > 0 else default
@@ -320,7 +322,8 @@ def _stats_body(posed: dict[str, Posed]) -> bytes:
 
 def _over_cap(posed: dict[str, Posed], body: bytes) -> str | None:
     """Why *body* is over puppet's /stats caps (as configured here), else None. Checked, never truncated."""
-    max_set, max_json = _int_env(MAX_SET_ENV, DEFAULT_MAX_SET), _int_env(MAX_JSON_ENV, DEFAULT_MAX_JSON_BYTES)
+    max_set = _positive_int(declared.PUPPET_MAX_SET, DEFAULT_MAX_SET)
+    max_json = _positive_int(declared.PUPPET_MAX_JSON_BYTES, DEFAULT_MAX_JSON_BYTES)
     if len(posed) > max_set:
         return f"{len(posed)} posed images is over the /stats set cap of {max_set} ({MAX_SET_ENV})"
     if len(body) > max_json:

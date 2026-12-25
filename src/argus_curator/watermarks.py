@@ -32,15 +32,15 @@ from argus_cortex.moderation.transport import (
 )
 from PIL import Image, ImageOps
 
+from argus_curator import declared
 from argus_curator.imagedata import ImageData, load
 from argus_curator.models import WatermarkDetection
 from argus_curator.remote import MAX_FAILURES_WITHOUT_SUCCESS, RemoteService
 
 logger = structlog.get_logger()
 
-URL_ENV = "ARGUS_CURATOR_WATERMARK_URL"
-TIMEOUT_ENV = "ARGUS_CURATOR_WATERMARK_TIMEOUT"
-WORKERS_ENV = "ARGUS_CURATOR_WATERMARK_WORKERS"
+URL_ENV = declared.WATERMARK_URL.name
+WORKERS_ENV = declared.WATERMARK_WORKERS.name
 DEFAULT_TIMEOUT = 60.0
 DEFAULT_WORKERS = 2
 # A scan waits on this before it starts, so it is far shorter than an image's timeout.
@@ -105,7 +105,15 @@ class WatermarkClient:
 
 
 PEER = "watermark"
-SERVICE = RemoteService(PEER, URL_ENV, TIMEOUT_ENV, WORKERS_ENV, WatermarkClient, DEFAULT_TIMEOUT, DEFAULT_WORKERS)
+SERVICE = RemoteService(
+    PEER,
+    URL_ENV,
+    declared.WATERMARK_TIMEOUT,
+    declared.WATERMARK_WORKERS,
+    WatermarkClient,
+    DEFAULT_TIMEOUT,
+    DEFAULT_WORKERS,
+)
 
 
 def client() -> WatermarkClient | None:

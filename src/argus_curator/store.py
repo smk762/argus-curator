@@ -20,15 +20,15 @@ from typing import Any
 
 import structlog
 
+from argus_curator import declared
 from argus_curator.models import STORE_CONTEXT, ScanSummary
 
 logger = structlog.get_logger()
 
 
 def default_cache_dir() -> Path:
-    env = os.environ.get("CURATOR_CACHE_DIR")
-    if env:
-        return Path(env)
+    if configured := declared.CACHE_DIR.get():
+        return Path(configured)
     return Path(os.path.expanduser("~/.cache/argus_curator/scans"))
 
 

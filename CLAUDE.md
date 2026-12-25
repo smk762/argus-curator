@@ -28,6 +28,7 @@ Not checked out? Read https://github.com/smk762/argus-cortex/blob/main/SUITE.md
 ```bash
 make dev                 # .venv + editable install with dev, cli and server extras
 make check               # ruff, tests, docs/cli.md check, build (CI also runs `ruff format --check`: run `make fmt`)
+make env-example         # after a change to declared.py (CI checks .env.example against it)
 make schema              # after a WIRE_MODELS change
 make manifest-snapshot   # after a ManifestRow / SpeechManifestRow change and its version bump
 ```
@@ -44,6 +45,7 @@ more prose. A rule about code shape (a banned import or API) can be a suite rule
 - **Why the rules exist** is in [docs/adr/](docs/adr/README.md), one ADR per decision. Check it before reversing one, and write a new ADR (superseding the old) when a PR changes a decision.
 - **The CLI is deliberately unconstrained**: it's your own shell. Containment and the move/delete gates are the server's.
 - **Server URLs go through `remote.peer_base` / `RemoteService`**. Don't read a URL from `os.environ`, and don't pass `discover=True` without deciding what a directory answer means for an opt-out check. The lookup order is in `remote.py`'s docstring.
+- **A new variable is a `Setting` in `declared.py`**, named `ARGUS_CURATOR_<NAME>`, and read through it, never `os.environ`. The old `CURATOR_*` names stay as aliases until every deployment that sets them has moved (cortex ADR-0010).
 - **Body pose is argus-puppet's**: curator speaks its wire and never imports `argus_puppet` (`bodypose.py`, docs/body-pose.md).
 - **`TargetProfile` and `MANIFEST_VERSION`**: change the profile in argus-cortex, not here; the manifest version moves apart from the package version (`models.py`'s docstring says how to bump it).
 - **Versioning is git-tag-derived** (`hatch-vcs`). Never hand-edit a version; `_version.py` is generated. Tag `vX.Y.Z` to release (PyPI via OIDC).

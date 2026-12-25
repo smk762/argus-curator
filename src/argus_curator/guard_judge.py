@@ -34,14 +34,14 @@ from argus_cortex.moderation import GuardCheckFailed, ModerationConfigError
 from argus_cortex.moderation.singguard import EXPLANATION_MAX, downscale
 from argus_cortex.moderation.transport import request_json
 
+from argus_curator import declared
 from argus_curator.models import GuardResult
-from argus_curator.remote import env_value, float_env, peer_base, url_env_in_use
+from argus_curator.remote import peer_base, positive_number, url_env_in_use
 from argus_curator.runtime import VRAM_MB, ModelUnavailable, gpu_coordinator
 
-URL_ENV = "ARGUS_CURATOR_GUARD_JUDGE_URL"
+URL_ENV = declared.GUARD_JUDGE_URL.name
 PEER = "guard-judge"  # then the suite-wide ARGUS_GUARD_JUDGE_URL (argus_cortex.peers)
-MODEL_ENV = "ARGUS_CURATOR_GUARD_JUDGE_MODEL"
-TIMEOUT_ENV = "ARGUS_CURATOR_GUARD_JUDGE_TIMEOUT"
+MODEL_ENV = declared.GUARD_JUDGE_MODEL.name
 DEFAULT_MODEL = "qwen3-vl:8b-instruct"
 DEFAULT_TIMEOUT = 120.0
 KIND = "guard-judge"
@@ -123,7 +123,7 @@ def user_prompt(text: str) -> str:
 
 
 def model() -> str:
-    return env_value(MODEL_ENV) or DEFAULT_MODEL
+    return declared.GUARD_JUDGE_MODEL.get() or DEFAULT_MODEL
 
 
 def base_url() -> str | None:
@@ -245,4 +245,4 @@ def judge() -> GuardJudge | None:
     base = base_url()
     if base is None:
         return None
-    return GuardJudge(base, model(), float_env(TIMEOUT_ENV, DEFAULT_TIMEOUT))
+    return GuardJudge(base, model(), positive_number(declared.GUARD_JUDGE_TIMEOUT, DEFAULT_TIMEOUT))

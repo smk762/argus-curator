@@ -532,7 +532,7 @@ def test_cli_speech_scan_saves_the_scan_and_exports_nothing(tmp_path: Path, monk
 
     from argus_curator.cli import app
 
-    monkeypatch.setenv("CURATOR_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("ARGUS_CURATOR_CACHE_DIR", str(tmp_path / "cache"))
     source = tmp_path / "corpus"
     _with_line(clip(source / "a.wav"))
     clip(source / "b.wav", seed=3)

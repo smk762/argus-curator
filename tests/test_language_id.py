@@ -401,7 +401,7 @@ def test_language_probabilities_are_never_stored(tmp_path: Path, fake_lid: objec
 
 
 def test_cli_language_id_and_its_export_flag(tmp_path: Path, fake_lid: object, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CURATOR_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("ARGUS_CURATOR_CACHE_DIR", str(tmp_path / "cache"))
     root = _corpus(tmp_path / "corpus")
     runner = CliRunner()
     refused = runner.invoke(

@@ -2,7 +2,7 @@
 DIST := dist
 UV := uv
 
-.PHONY: help install dev lint fmt test build clean smoke check schema manifest-snapshot docs docs-check
+.PHONY: help install dev lint fmt test build clean smoke check schema manifest-snapshot docs docs-check env-example
 
 help:  ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -39,6 +39,9 @@ docs:  ## Regenerate docs/cli.md from the Typer app
 
 docs-check: docs  ## Fail if docs/cli.md is out of date with the CLI
 	git diff --exit-code -- docs/cli.md
+
+env-example:  ## Regenerate .env.example from the settings curator declares
+	$(UV) run --no-sync python -m argus_cortex.settings --env-example argus_curator.declared:SETTINGS
 
 build: clean  ## Build sdist + wheel into dist/
 	$(UV) build

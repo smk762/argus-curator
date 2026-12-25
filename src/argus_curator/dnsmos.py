@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 from argus_cortex.hashing import sha256_cached
 
+from argus_curator import declared
 from argus_curator.models import SpeechMos
 from argus_curator.runtime import (
     ModelUnavailable,
@@ -30,7 +31,7 @@ from argus_curator.runtime import (
     providers,
 )
 
-MODEL_ENV = "ARGUS_CURATOR_DNSMOS_MODEL"
+MODEL_ENV = declared.DNSMOS_MODEL.name
 DEFAULT_MODEL_NAME = "dnsmos_sig_bak_ovr.onnx"
 MODEL_COMMIT = "82f1b17e7776a43eee395d0f45bae8abb700ad00"
 MODEL_URL = f"https://github.com/microsoft/DNS-Challenge/raw/{MODEL_COMMIT}/DNSMOS/DNSMOS/sig_bak_ovr.onnx"
@@ -49,7 +50,7 @@ _P_OVR = np.poly1d([-0.06766283, 1.11546468, 0.04602535])
 
 def model_path() -> Path:
     """Where the DNSMOS ONNX model is read from."""
-    return configured_path(MODEL_ENV, DEFAULT_MODEL_NAME)
+    return configured_path(declared.DNSMOS_MODEL, DEFAULT_MODEL_NAME)
 
 
 def dnsmos_available() -> bool:

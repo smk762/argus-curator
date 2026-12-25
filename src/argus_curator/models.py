@@ -1895,7 +1895,7 @@ class ExportRequest(BaseModel):
     # pass a filesystem path directly.
     dest: str
     # "move" is destructive; the server rejects it unless started with
-    # --allow-move / CURATOR_ALLOW_MOVE=1. An image the scan cropped is written
+    # --allow-move / ARGUS_CURATOR_ALLOW_MOVE=1. An image the scan cropped is written
     # cropped, which neither a link nor a move can do: selecting one refuses
     # any mode but "copy".
     mode: ExportMode = "copy"

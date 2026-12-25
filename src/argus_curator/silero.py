@@ -30,6 +30,7 @@ from pathlib import Path
 import numpy as np
 from argus_cortex.hashing import sha256_cached
 
+from argus_curator import declared
 from argus_curator.dnsmos import resample
 from argus_curator.runtime import (
     ModelUnavailable,
@@ -38,7 +39,7 @@ from argus_curator.runtime import (
     onnxruntime_available,
 )
 
-MODEL_ENV = "ARGUS_CURATOR_VAD_MODEL"
+MODEL_ENV = declared.VAD_MODEL.name
 DEFAULT_MODEL_NAME = "silero_vad.onnx"
 MODEL_COMMIT = "5cd7945676eb32225748052e2e6a0580e4686a08"
 MODEL_URL = f"https://github.com/snakers4/silero-vad/raw/{MODEL_COMMIT}/src/silero_vad/data/silero_vad.onnx"
@@ -67,7 +68,7 @@ NOISE_GUARD_FRAMES = 5
 
 def model_path() -> Path:
     """Where the Silero VAD ONNX model is read from."""
-    return configured_path(MODEL_ENV, DEFAULT_MODEL_NAME)
+    return configured_path(declared.VAD_MODEL, DEFAULT_MODEL_NAME)
 
 
 def vad_model_available() -> bool:
