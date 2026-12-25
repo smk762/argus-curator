@@ -113,9 +113,6 @@ def _missing_required(value: object, schema: dict, defs: dict, path: str = "$") 
 
 
 def test_what_the_server_sends_has_every_field_the_schema_requires(dataset: Path, tmp_path: Path) -> None:
-    import pytest
-
-    pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
 
     from argus_curator.server import create_app

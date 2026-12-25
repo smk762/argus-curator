@@ -6,16 +6,16 @@ import copy
 import json
 
 import pytest
-from manifest_compat import SNAPSHOT_PATH, SPEECH, breaking_changes, live_snapshot, verdict
+from manifest_compat import IMAGE, SPEECH, breaking_changes, verdict
 
 
 def _snapshot() -> dict:
-    assert SNAPSHOT_PATH.exists(), "run `make manifest-snapshot` to record the manifest row"
-    return json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
+    assert IMAGE.path.exists(), "run `make manifest-snapshot` to record the manifest row"
+    return json.loads(IMAGE.path.read_text(encoding="utf-8"))
 
 
 def test_manifest_version_matches_the_recorded_row() -> None:
-    problem = verdict(_snapshot(), live_snapshot())
+    problem = verdict(_snapshot(), IMAGE.live())
     assert problem is None, problem
 
 
@@ -23,12 +23,12 @@ def test_speech_manifest_version_matches_the_recorded_row() -> None:
     """SPEECH_MANIFEST_VERSION moves with SpeechManifestRow under the same rule (#187)."""
     assert SPEECH.path.exists(), "run `make manifest-snapshot` to record the speech manifest row"
     snapshot = json.loads(SPEECH.path.read_text(encoding="utf-8"))
-    problem = verdict(snapshot, live_snapshot(SPEECH), SPEECH)
+    problem = verdict(snapshot, SPEECH.live(), SPEECH)
     assert problem is None, problem
 
 
 def test_an_unbumped_speech_row_change_is_refused() -> None:
-    live = live_snapshot(SPEECH)
+    live = SPEECH.live()
     new = copy.deepcopy(live)
     del new["schema"]["properties"]["speaker_id"]
     new["schema"]["required"].remove("speaker_id")
@@ -43,8 +43,8 @@ def test_an_unbumped_speech_row_change_is_refused() -> None:
 
 def test_the_image_row_and_version_are_unchanged_by_speech() -> None:
     """Speech has its own row: ManifestRow and MANIFEST_VERSION stay as recorded (2.8)."""
-    assert live_snapshot()["manifest_version"] == _snapshot()["manifest_version"] == "2.8"
-    assert "speaker_id" not in live_snapshot()["schema"]["properties"]
+    assert IMAGE.live()["manifest_version"] == _snapshot()["manifest_version"] == "2.8"
+    assert "speaker_id" not in IMAGE.live()["schema"]["properties"]
 
 
 # The checks the test above relies on, against planted changes to the live row.
@@ -56,7 +56,7 @@ def _bumped(snap: dict, version: str) -> dict:
 
 @pytest.fixture
 def live() -> dict:
-    return live_snapshot()
+    return IMAGE.live()
 
 
 def test_removed_field_under_the_same_major_is_refused(live: dict) -> None:

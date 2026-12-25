@@ -15,10 +15,10 @@ most :data:`MAX_WINDOWS` windows, spread evenly, under one GPU lease.
 
 from __future__ import annotations
 
-import threading
 from pathlib import Path
 
 import numpy as np
+from argus_cortex.hashing import sha256_cached
 
 from argus_curator.models import SpeechMos
 from argus_curator.runtime import (
@@ -28,7 +28,6 @@ from argus_curator.runtime import (
     load_session,
     onnxruntime_available,
     providers,
-    sha256,
 )
 
 MODEL_ENV = "ARGUS_CURATOR_DNSMOS_MODEL"
@@ -47,9 +46,6 @@ _P_SIG = np.poly1d([-0.08397278, 1.22083953, 0.0052439])
 _P_BAK = np.poly1d([-0.13166888, 1.60915514, -0.39604546])
 _P_OVR = np.poly1d([-0.06766283, 1.11546468, 0.04602535])
 
-_verified: dict[tuple[str, int, float], bool] = {}
-_verified_lock = threading.Lock()
-
 
 def model_path() -> Path:
     """Where the DNSMOS ONNX model is read from."""
@@ -62,24 +58,16 @@ def dnsmos_available() -> bool:
 
 
 def _verify(path: Path) -> None:
-    """Refuse a model that is not the pinned file. Hashed once per (path, size, mtime)."""
+    """Refuse a model that is not the pinned file (cached via ``argus_cortex.hashing.sha256_cached``)."""
     try:
-        stat = path.stat()
+        digest = sha256_cached(path)
     except OSError as exc:
         raise ModelUnavailable(
             f"DNSMOS model not found. Fetch it with `argus-curator dnsmos-fetch` or set {MODEL_ENV}."
         ) from exc
-    key = (str(path), stat.st_size, stat.st_mtime)
-    with _verified_lock:
-        if _verified.get(key):
-            return
-        digest = sha256(path)
-        if digest != MODEL_SHA256:
-            # Names neither the path nor the URL: this reaches a client.
-            raise ModelUnavailable(
-                f"the DNSMOS model is not the pinned file (sha256 {digest[:12]}..., see {MODEL_ENV})"
-            )
-        _verified[key] = True
+    if digest != MODEL_SHA256:
+        # Names neither the path nor the URL: this reaches a client.
+        raise ModelUnavailable(f"the DNSMOS model is not the pinned file (sha256 {digest[:12]}..., see {MODEL_ENV})")
 
 
 def get_session(device: str):

@@ -28,7 +28,6 @@ _ALLOWED: dict[tuple[str, str], str] = {
     ("guard.py", "ADULT_POLICY"): "built from cortex's policy_text(), named for curator's callers",
     ("guard.py", "ADULT_GRANULAR_POLICY"): "built from cortex's policy_text(), named for curator's callers",
     ("guard.py", "ADULT_CAUTIOUS_POLICY"): "built from cortex's policy_text(), named for curator's callers",
-    ("guard.py", "ADULT_CINEMATIC_POLICY"): "built from cortex's policy_text(), named for curator's callers",
     ("guard_context.py", "parse_xmp"): "wraps cortex's parse_xmp into (keywords, description)",
     (
         "models.py",

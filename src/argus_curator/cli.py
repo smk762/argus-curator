@@ -625,7 +625,7 @@ def scan(
             "--garments": garments,
             "--embeddings": embeddings,
             "--crops": crops or detect_watermarks,
-            "--guard": guard,
+            "--guard/--no-guard": guard is not None,
             "--drop-*": drop_nsfw or drop_no_face or drop_no_age or drop_junk,
             "--profile-fit/--junk-check": profile_fit or junk_check,
             "--xmp": xmp or xmp_sources,
@@ -1004,7 +1004,7 @@ def scan(
         if not guard_mod.configured():
             typer.echo(f"Error: --guard needs a SingGuard server (--singguard-url or {guard_mod.URL_ENV})", err=True)
             raise typer.Exit(1)
-    elif export_req.guard_unsafe or export_req.guard_rules:
+    elif export_req.guard_unsafe or export_req.guard_rules or export_req.guard_policies:
         why = "--no-guard was given" if guard is False else f"no SingGuard server is configured ({guard_mod.URL_ENV})"
         typer.echo(f"Error: SingGuard filters need the SingGuard check, but {why}", err=True)
         raise typer.Exit(1)
@@ -1647,15 +1647,15 @@ def fairface_convert(
     Download the weights from the FairFace repo (github.com/dchen236/FairFace,
     CC BY 4.0). Needs: pip install argus-curator[fairface-convert]
     """
-    from argus_curator.attributes import AttributesUnavailable
     from argus_curator.fairface import export_onnx, model_path
+    from argus_curator.runtime import ModelUnavailable
 
     if not weights.is_file():
         typer.echo(f"Error: not a file: {weights}", err=True)
         raise typer.Exit(1)
     try:
         written = export_onnx(weights, output or model_path())
-    except AttributesUnavailable as exc:
+    except ModelUnavailable as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc
     typer.echo(f"Wrote FairFace ONNX model -> {written}")
@@ -1673,13 +1673,13 @@ def mivolo_convert(
     Weights: huggingface.co/iitolstykh/mivolo_v2 (Apache-2.0), pinned by commit
     and sha256. Needs: pip install argus-curator[mivolo-convert]
     """
-    from argus_curator.attributes import AttributesUnavailable
     from argus_curator.mivolo import export_onnx, fetch_weights, model_path
+    from argus_curator.runtime import ModelUnavailable
 
     try:
         source = weights or fetch_weights()
         written = export_onnx(source, output or model_path())
-    except AttributesUnavailable as exc:
+    except ModelUnavailable as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc
     typer.echo(f"Wrote MiVOLO ONNX model -> {written}")

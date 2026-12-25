@@ -25,10 +25,10 @@ the parallelism, as Silero's own wrapper does.
 
 from __future__ import annotations
 
-import threading
 from pathlib import Path
 
 import numpy as np
+from argus_cortex.hashing import sha256_cached
 
 from argus_curator.dnsmos import resample
 from argus_curator.runtime import (
@@ -36,12 +36,10 @@ from argus_curator.runtime import (
     configured_path,
     load_session,
     onnxruntime_available,
-    sha256,
 )
 
 MODEL_ENV = "ARGUS_CURATOR_VAD_MODEL"
 DEFAULT_MODEL_NAME = "silero_vad.onnx"
-MODEL_RELEASE = "v6.2.3"
 MODEL_COMMIT = "5cd7945676eb32225748052e2e6a0580e4686a08"
 MODEL_URL = f"https://github.com/snakers4/silero-vad/raw/{MODEL_COMMIT}/src/silero_vad/data/silero_vad.onnx"
 MODEL_SHA256 = "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3"
@@ -66,9 +64,6 @@ MIN_SPEECH_WINDOWS = 8  # 256 ms
 # read clean clips ~20 dB low (docs/speech.md, "Silero VAD").
 NOISE_GUARD_FRAMES = 5
 
-_verified: dict[tuple[str, int, int, int, int, int], bool] = {}
-_verified_lock = threading.Lock()
-
 
 def model_path() -> Path:
     """Where the Silero VAD ONNX model is read from."""
@@ -91,28 +86,18 @@ def problem() -> str | None:
 
 
 def _verify(path: Path) -> None:
-    """Refuse a model that is not the pinned file. Hashed once per (path, device, inode, size, mtime, ctime).
-
-    The inode and ctime are in the key because mtime can be set back from
-    userspace: a same-size swap with its mtime restored still changes them.
-    """
+    """Refuse a model that is not the pinned file (cached via ``argus_cortex.hashing.sha256_cached``)."""
     try:
-        stat = path.stat()
+        digest = sha256_cached(path)
     except OSError as exc:
         raise ModelUnavailable(
             f"Silero VAD model not found. Fetch it with `argus-curator vad-fetch` or set {MODEL_ENV}."
         ) from exc
-    key = (str(path), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-    with _verified_lock:
-        if _verified.get(key):
-            return
-        digest = sha256(path)
-        if digest != MODEL_SHA256:
-            # Names neither the path nor the URL: this reaches a client.
-            raise ModelUnavailable(
-                f"the Silero VAD model is not the pinned file (sha256 {digest[:12]}..., see {MODEL_ENV})"
-            )
-        _verified[key] = True
+    if digest != MODEL_SHA256:
+        # Names neither the path nor the URL: this reaches a client.
+        raise ModelUnavailable(
+            f"the Silero VAD model is not the pinned file (sha256 {digest[:12]}..., see {MODEL_ENV})"
+        )
 
 
 def get_session():

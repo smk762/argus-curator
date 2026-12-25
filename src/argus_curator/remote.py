@@ -53,12 +53,6 @@ def env_value(env: str) -> str | None:
     return os.environ.get(env, "").strip() or None
 
 
-def env_set(env: str) -> bool:
-    """*env* holds a value. A malformed one still counts, so that it fails the
-    scan loudly instead of silently switching the check off."""
-    return bool(os.environ.get(env, "").strip())
-
-
 def float_env(name: str, default: float) -> float:
     try:
         value = float(os.environ.get(name, ""))

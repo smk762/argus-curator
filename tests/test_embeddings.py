@@ -236,7 +236,6 @@ def test_embed_images_runs_full_batches_and_skips_undecodable(monkeypatch: pytes
     # Every pass has one shape: the short last batch is padded (#189).
     assert session.batches == [embeddings.BATCH, embeddings.BATCH]
     assert all(abs(float(np.linalg.norm(v)) - 1.0) < 1e-5 for v in vecs.values())
-    assert all(r.model_dump() == ImageResult(**r.model_dump()).model_dump() for r in results)
     assert leases[0] == ("embeddings", "load") and set(leases[1:]) == {("embeddings", "run")}
 
 

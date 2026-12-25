@@ -1465,6 +1465,6 @@ def test_a_transcript_never_writes_through_a_link_planted_at_its_temp_name(tmp_p
     target = out / "clip.txt"
     # The temp name a writer could predict: the old one was .<name>.<pid>.tmp.
     (out / f".{target.name}.{os.getpid()}.tmp").symlink_to(victim)
-    speech_export._write_transcript(target, "a line")
+    speech_export.write_text_atomically(target, "a line\n")
     assert victim.read_text() == "keep me"
     assert target.read_text(encoding="utf-8") == "a line\n" and not target.is_symlink()
