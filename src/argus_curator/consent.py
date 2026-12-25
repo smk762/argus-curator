@@ -421,6 +421,7 @@ def face_source_gate(req: ExportRequest, summary: ScanSummary, *, at: datetime |
     for r in summary.results:
         if not r.passed or r.rel_path in excluded or (hold is not None and r.rel_path in hold.provenance):
             continue
-        if read_sidecar(r.abs_path, root).likeness_consent is False:
+        facts = read_sidecar(r.abs_path, root)
+        if facts.problem is not None or facts.likeness_consent is False:
             excluded[r.rel_path] = "face-source:not-consented"
     return FaceSourceGate(excluded=excluded, consent=hold)

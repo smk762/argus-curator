@@ -385,3 +385,30 @@ def softmax(x: np.ndarray, axis: int = -1) -> np.ndarray:
     x = np.asarray(x, dtype=np.float64)
     e = np.exp(x - x.max(axis=axis, keepdims=True))
     return e / e.sum(axis=axis, keepdims=True)
+
+
+def fetch_pinned(url: str, dest: Path, expected_sha256: str, *, timeout: float = 60.0) -> Path:
+    """Download *url* to a unique temp file in *dest*'s directory, verify *expected_sha256*, and replace *dest*."""
+    import tempfile
+    import urllib.request
+    from urllib.parse import urlsplit
+
+    if urlsplit(url).scheme not in ("http", "https"):
+        raise ValueError(f"refusing to fetch non-http(s) URL scheme: {url!r}")
+    if dest.is_file() and sha256(dest) == expected_sha256:
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".part")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as f, urllib.request.urlopen(url, timeout=timeout) as resp:  # noqa: S310 - scheme checked above, hash-checked below
+            while chunk := resp.read(1 << 20):
+                f.write(chunk)
+        digest = sha256(tmp)
+        if digest != expected_sha256:
+            raise ModelUnavailable(f"download of {url} does not match the pinned sha256 (got {digest})")
+        tmp.replace(dest)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return dest

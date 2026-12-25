@@ -421,12 +421,12 @@ def pose_images(
         if not posed:
             summary.skipped = "no image was posed"
             return summary
-        body = _stats_body(posed)
-        if (why := _over_cap(posed, body)) is not None:
-            summary.skipped = why
-            logger.warning("pose_clustering_skipped", reason=why)
-            return summary
         try:
+            body = _stats_body(posed)
+            if (why := _over_cap(posed, body)) is not None:
+                summary.skipped = why
+                logger.warning("pose_clustering_skipped", reason=why)
+                return summary
             apply_stats(results, summary, puppet.stats(body))
         except (PoseCheckFailed, ValueError) as exc:
             status = http_status(exc)

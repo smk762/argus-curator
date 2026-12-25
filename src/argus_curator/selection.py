@@ -204,6 +204,8 @@ def select_diverse(
         # Each candidate's largest cosine to anything selected so far, updated per pick.
         nearest = np.full(len(candidates), -1.0, dtype=np.float32)
     remaining = list(range(len(candidates)))
+    tie_key = rank_key(rank)
+    order = [tie_key(r) for r in candidates]
 
     for _ in range(n):
         best_idx, best_val = None, -1.0
@@ -229,7 +231,7 @@ def select_diverse(
                 terms.append(min(1.0, max(0.0, 1.0 - float(nearest[i]))) if has_vec[i] else 0.0)
             div_norm = sum(terms) / len(terms)
             val = score_norm * (1.0 - diversity_weight) + div_norm * diversity_weight
-            if val > best_val:
+            if val > best_val or (val == best_val and best_idx is not None and order[i] < order[best_idx]):
                 best_val, best_idx = val, i
         if best_idx is None:
             break

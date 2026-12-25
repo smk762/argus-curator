@@ -142,8 +142,8 @@ def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
     # A source that is itself a link may be dst (dest == source folder, or a parent
     # symlink): unlinking dst would delete it. Left alone, copy2 refuses it as the
     # same file and move renames it onto itself.
-    if mode != "symlink" and dst.is_symlink() and _same_entry(src, dst):
-        if mode == "copy":
+    if dst.is_symlink() and _same_entry(src, dst):
+        if mode in ("copy", "symlink"):
             raise shutil.SameFileError(f"{dst} is the source file")
         return
     if mode == "move":

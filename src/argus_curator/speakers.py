@@ -30,7 +30,6 @@ with it. A cluster's centroid is a voiceprint, so it is never stored either.
 
 from __future__ import annotations
 
-import urllib.request
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -47,7 +46,6 @@ from argus_curator.runtime import (
     load_session,
     onnxruntime_available,
     providers,
-    sha256,
 )
 
 MODEL_ENV = "ARGUS_CURATOR_SPEAKER_MODEL"
@@ -466,17 +464,6 @@ def second_voice_distance(segments: np.ndarray, centroid: np.ndarray, run: int =
 
 def fetch_model(dest: Path | None = None) -> Path:
     """Download (once) the pinned speaker model to *dest* (default :func:`model_path`) and verify it."""
-    dest = dest or model_path()
-    if dest.is_file() and sha256(dest) == MODEL_SHA256:
-        return dest
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_suffix(dest.suffix + ".part")
-    with urllib.request.urlopen(MODEL_URL, timeout=120) as resp, tmp.open("wb") as f:  # noqa: S310 - fixed URL, hash-checked
-        while chunk := resp.read(1 << 20):
-            f.write(chunk)
-    digest = sha256(tmp)
-    if digest != MODEL_SHA256:
-        tmp.unlink(missing_ok=True)
-        raise ModelUnavailable(f"download of {MODEL_URL} does not match the pinned sha256 (got {digest})")
-    tmp.replace(dest)
-    return dest
+    from argus_curator.runtime import fetch_pinned
+
+    return fetch_pinned(MODEL_URL, dest or model_path(), MODEL_SHA256, timeout=120)
