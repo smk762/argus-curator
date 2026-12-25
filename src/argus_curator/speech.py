@@ -113,12 +113,6 @@ def speech_available() -> bool:
     return find_spec("soundfile") is not None
 
 
-def require_speech() -> None:
-    """Raise :class:`ModelUnavailable` when clips cannot be decoded."""
-    if not speech_available():
-        raise ModelUnavailable("speech scans need soundfile: pip install argus-curator[speech]")
-
-
 def requested_checks(cfg: SpeechConfig, transcriber: Transcriber | None = None) -> list[str]:
     """The slow checks a speech scan runs after its first pass (``pending_checks`` in its events)."""
     checks = (
@@ -234,10 +228,6 @@ def cer(reference: str, hypothesis: str) -> float:
     return prev[-1] / len(ref)
 
 
-def _resample(x: np.ndarray, rate: int, target: int) -> np.ndarray:
-    return dnsmos.resample(x, rate, target)
-
-
 def _dct_matrix(n: int) -> np.ndarray:
     k = np.arange(n)[:, None]
     i = np.arange(n)[None, :]
@@ -259,7 +249,7 @@ def fingerprint(mono: np.ndarray, rate: int) -> str:
     hop = max(1, round(HOP_S * rate))
     start = lead * hop
     stop = max(len(mono) - trail * hop, start + 1)
-    x = _resample(np.asarray(mono[start:stop], dtype=np.float32), rate, _FP_RATE)
+    x = dnsmos.resample(np.asarray(mono[start:stop], dtype=np.float32), rate, _FP_RATE)
     if len(x) < _FP_FFT:
         x = np.pad(x, (0, _FP_FFT - len(x)))
     frames = np.lib.stride_tricks.sliding_window_view(x, _FP_FFT)[:: _FP_FFT // 2] * np.hanning(_FP_FFT)

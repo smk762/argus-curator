@@ -281,12 +281,8 @@ class PuppetClient:
         return self._post(self.stats_url, body, "application/json", self.timeout * STATS_TIMEOUT_FACTOR)
 
 
-def _make_client(base: str, timeout: float) -> PuppetClient:
-    return PuppetClient(base, timeout)
-
-
 PEER = "puppet"
-SERVICE = RemoteService(PEER, URL_ENV, TIMEOUT_ENV, WORKERS_ENV, _make_client, DEFAULT_TIMEOUT, DEFAULT_WORKERS)
+SERVICE = RemoteService(PEER, URL_ENV, TIMEOUT_ENV, WORKERS_ENV, PuppetClient, DEFAULT_TIMEOUT, DEFAULT_WORKERS)
 
 
 def client() -> PuppetClient | None:

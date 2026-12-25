@@ -226,21 +226,12 @@ def provenance_problem(req: ExportRequest) -> str | None:
     return None
 
 
-def _transcript_path(clip_dest: Path) -> Path:
-    return clip_dest.with_suffix(".txt")
-
-
 def _is_source(dst: Path, src: Path) -> bool:
     """True when *dst* already is the file *src* (not a link to it, which an export may replace)."""
     try:
         return dst.exists() and not dst.is_symlink() and src.exists() and os.path.samefile(dst, src)
     except OSError:
         return False
-
-
-def _write_transcript(path: Path, text: str) -> None:
-    """Write *text* to *path* so a link at *path*, or at the temp file, is replaced, never followed."""
-    write_text_atomically(path, text + "\n")
 
 
 def write_manifest(rows: list[SpeechManifestRow], path: Path) -> None:
@@ -391,7 +382,7 @@ def export_speech(
     for i, c in enumerate(selected):
         src = Path(c.abs_path)
         dst = dest_root / dest_paths[c.rel_path]
-        txt = _transcript_path(dst)
+        txt = dst.with_suffix(".txt")
         if not src.exists():
             logger.warning("export_source_missing", rel_path=c.rel_path)
             skipped += 1
@@ -410,7 +401,7 @@ def export_speech(
                     os.replace(txt, aside)
                     kept_txt = aside
                 # The transcript first: a clip never lands (or leaves its source) without one.
-                _write_transcript(txt, c.transcript or "")
+                write_text_atomically(txt, (c.transcript or "") + "\n")
                 wrote_txt = True
                 transfer_one(src, dst, req.mode)
             except Exception as exc:

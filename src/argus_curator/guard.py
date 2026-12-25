@@ -42,7 +42,6 @@ from argus_cortex.moderation import (
     SingGuardClient,
     policy_name,
     rule_letter,  # noqa: F401 - re-exported for the CLI
-    rule_matches,  # noqa: F401 - re-exported
 )
 from argus_cortex.moderation.policies import POLICIES
 from argus_cortex.moderation.policies import policy_text as cortex_policy_text
@@ -77,7 +76,6 @@ _POLICY_TEXT: dict[str, str] = {name: text for name in POLICIES if (text := cort
 ADULT_POLICY = _POLICY_TEXT.get("adult")
 ADULT_GRANULAR_POLICY = _POLICY_TEXT.get("adult-granular")
 ADULT_CAUTIOUS_POLICY = _POLICY_TEXT.get("adult-cautious")
-ADULT_CINEMATIC_POLICY = _POLICY_TEXT.get("adult-cinematic")
 
 
 def endpoint() -> str | None:

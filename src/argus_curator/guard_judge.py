@@ -30,7 +30,6 @@ import socket
 from collections.abc import Iterator
 from urllib.parse import urlsplit
 
-import structlog
 from argus_cortex.moderation import GuardCheckFailed, ModerationConfigError
 from argus_cortex.moderation.singguard import EXPLANATION_MAX, downscale
 from argus_cortex.moderation.transport import request_json
@@ -38,8 +37,6 @@ from argus_cortex.moderation.transport import request_json
 from argus_curator.models import GuardResult
 from argus_curator.remote import env_value, float_env, peer_base, url_env_in_use
 from argus_curator.runtime import VRAM_MB, ModelUnavailable, gpu_coordinator
-
-logger = structlog.get_logger()
 
 URL_ENV = "ARGUS_CURATOR_GUARD_JUDGE_URL"
 PEER = "guard-judge"  # then the suite-wide ARGUS_GUARD_JUDGE_URL (argus_cortex.peers)

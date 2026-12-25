@@ -23,13 +23,10 @@ from dataclasses import dataclass
 import numpy as np
 
 from argus_curator.models import FACE_AGES, FACE_GENDERS, FACE_RACES, FaceAge, FaceAttributes, FaceReadings
-from argus_curator.runtime import ModelUnavailable, onnxruntime_available
+from argus_curator.runtime import onnxruntime_available
 
 # Lower bound (years) of each FairFace bracket, in FACE_AGES order.
 _BRACKET_FLOORS = (0, 3, 10, 20, 30, 40, 50, 60, 70)
-
-# Kept as the name callers catch; the runtime raises the shared type.
-AttributesUnavailable = ModelUnavailable
 
 
 def fairface_available() -> bool:

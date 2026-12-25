@@ -224,7 +224,9 @@ def test_a_same_size_swap_with_its_mtime_restored_is_hashed_again(
 ) -> None:
     model = tmp_path / "silero.onnx"
     model.write_bytes(b"pinned model")
-    monkeypatch.setattr(silero, "_verified", {})
+    from argus_cortex.hashing import clear_cache
+
+    clear_cache()
     monkeypatch.setattr(silero, "MODEL_SHA256", runtime.sha256(model))
     silero._verify(model)
     before = model.stat()

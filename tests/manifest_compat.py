@@ -65,11 +65,6 @@ class Target:
 IMAGE = Target("ManifestRow", "MANIFEST_VERSION", _SCHEMA_DIR / "manifest-row.snapshot.json")
 SPEECH = Target("SpeechManifestRow", "SPEECH_MANIFEST_VERSION", _SCHEMA_DIR / "speech-manifest-row.snapshot.json")
 TARGETS = (IMAGE, SPEECH)
-SNAPSHOT_PATH = IMAGE.path
-
-
-def live_snapshot(target: Target = IMAGE) -> dict[str, Any]:
-    return target.live()
 
 
 def major(version: str) -> str:
