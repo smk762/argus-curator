@@ -203,13 +203,13 @@ $ argus-curator serve [OPTIONS]
 * `-p, --port <int>`: Port to listen on  [default: 8101]
 * `--host <str>`: Host to bind to (loopback by default). Off loopback (e.g. 0.0.0.0) every write needs ARGUS_CURATOR_API_TOKEN as a bearer token  [default: 127.0.0.1]
 * `--cors`: Enable CORS for the localhost dev frontend (:3000)
-* `--cors-origin <list[str]>`: Allowed CORS origin (repeatable; implies CORS; or CURATOR_CORS_ORIGINS)
+* `--cors-origin <list[str]>`: Allowed CORS origin (repeatable; implies CORS; or ARGUS_CURATOR_CORS_ORIGINS)
 * `--cors-any`: Allow ANY origin, credential-less (public demos only; implies CORS)
-* `--trusted-host <list[str]>`: DNS name this server is reached by, whose requests are allowed (repeatable; or CURATOR_TRUSTED_HOSTS). IP literals and localhost need none. Any other Host is refused.
+* `--trusted-host <list[str]>`: DNS name this server is reached by, whose requests are allowed (repeatable; or ARGUS_CURATOR_TRUSTED_HOSTS). IP literals and localhost need none. Any other Host is refused.
 * `--source-root <str>`: Root that scan/thumb/upload paths resolve under (ARGUS_CURATOR_SCAN_ROOT)
 * `--export-root <str>`: Root that export destinations resolve under (ARGUS_CURATOR_EXPORT_ROOT)
 * `--allow-move`: Permit destructive mode=&quot;move&quot; exports (default: rejected)
-* `--allow-delete`: Let POST /scan/{id}/delete remove any scanned image (CURATOR_ALLOW_DELETE / CURATOR_DEVMODE; default: only under-18 exposed images)
+* `--allow-delete`: Let POST /scan/{id}/delete remove any scanned image (ARGUS_CURATOR_ALLOW_DELETE / ARGUS_CURATOR_DEVMODE; default: only under-18 exposed images)
 * `--minor-exposed <str>`: Under-18 rule: frame (default; a young age and any exposure in the frame) or overlap (the exposure must also sit on a young person&#x27;s box). Or ARGUS_CURATOR_MINOR_EXPOSED
 * `--help`: Show this message and exit.
 

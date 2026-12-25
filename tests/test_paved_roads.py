@@ -42,7 +42,7 @@ def _png_bytes(pad: int = 0) -> bytes:
 @pytest.fixture
 def capped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, Path]:
     """A server with a 1 KiB upload cap and a tmp source root."""
-    monkeypatch.setenv("CURATOR_MAX_UPLOAD_MB", str(1 / 1024))
+    monkeypatch.setenv("ARGUS_CURATOR_MAX_UPLOAD_MB", str(1 / 1024))
     root = tmp_path / "mount"
     root.mkdir()
     return TestClient(
@@ -122,8 +122,8 @@ def test_faces_multipart_without_a_content_length_is_refused_unparsed(
 
 @pytest.mark.parametrize("value", ["0", "-5", "lots", "inf", "nan"])
 def test_a_bad_upload_cap_refuses_to_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str) -> None:
-    monkeypatch.setenv("CURATOR_MAX_UPLOAD_MB", value)
-    with pytest.raises(ValueError, match="CURATOR_MAX_UPLOAD_MB"):
+    monkeypatch.setenv("ARGUS_CURATOR_MAX_UPLOAD_MB", value)
+    with pytest.raises(ValueError, match="ARGUS_CURATOR_MAX_UPLOAD_MB"):
         create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"))
 
 
@@ -169,7 +169,7 @@ def test_caption_handoff_to_a_private_address_is_refused_without_an_allow_list(
 
 def test_caption_handoff_reaches_an_allow_listed_internal_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen = _lens(monkeypatch)
-    monkeypatch.setenv("CURATOR_CAPTION_ALLOWED_HOSTS", " other , lens:8100")
+    monkeypatch.setenv("ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS", " other , lens:8100")
     assert _post_manifest_to_lens(_manifest(tmp_path), LENS) is True
     (req,) = seen
     assert req.method == "POST" and req.headers["host"] == "lens:8100"
@@ -180,7 +180,7 @@ def test_caption_handoff_reaches_an_allow_listed_internal_host(tmp_path: Path, m
 
 def test_caption_handoff_allow_list_entry_is_port_specific(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen = _lens(monkeypatch)
-    monkeypatch.setenv("CURATOR_CAPTION_ALLOWED_HOSTS", "lens:9999")
+    monkeypatch.setenv("ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS", "lens:9999")
     assert _post_manifest_to_lens(_manifest(tmp_path), LENS) is False
     assert seen == []
 
@@ -200,7 +200,7 @@ def test_a_failed_caption_handoff_never_logs_the_url_its_error_quotes(
         raise httpx.ConnectError(f"could not reach {url}")
 
     monkeypatch.setattr(cortex_net, "fetch", failing_fetch)
-    monkeypatch.setenv("CURATOR_CAPTION_ALLOWED_HOSTS", "lens")
+    monkeypatch.setenv("ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS", "lens")
     with capture_logs() as logs:
         assert _post_manifest_to_lens(_manifest(tmp_path), "http://user:hunter2@lens:8100/caption?t=s3cret") is False
     assert "hunter2" not in repr(logs) and "s3cret" not in repr(logs)
@@ -219,7 +219,7 @@ def test_caption_handoff_does_not_follow_a_redirect(tmp_path: Path, monkeypatch:
         "fetch",
         functools.partial(cortex_net.fetch, resolve=lambda h, p: ["10.0.0.5"], transport=httpx.MockTransport(handler)),
     )
-    monkeypatch.setenv("CURATOR_CAPTION_ALLOWED_HOSTS", "lens")
+    monkeypatch.setenv("ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS", "lens")
     assert _post_manifest_to_lens(_manifest(tmp_path), LENS) is False
     assert len(seen) == 1
 
@@ -263,7 +263,7 @@ def test_export_refuses_a_private_caption_url_up_front(
     resp = client.post(route, json={"scan_id": scan_id, "dest": "out", "min_score": 0.0, "caption_url": LENS})
     assert resp.status_code == 400
     detail = resp.json()["detail"]
-    assert "CURATOR_CAPTION_ALLOWED_HOSTS" in detail and LENS not in detail
+    assert "ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS" in detail and LENS not in detail
     assert not (exports / "out").exists() and seen == []
 
 
@@ -272,7 +272,7 @@ def test_export_hands_off_to_an_allow_listed_caption_url(
 ) -> None:
     client, exports, scan_id = scanned
     seen = _lens(monkeypatch)
-    monkeypatch.setenv("CURATOR_CAPTION_ALLOWED_HOSTS", "lens:8100")
+    monkeypatch.setenv("ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS", "lens:8100")
     resp = client.post("/export", json={"scan_id": scan_id, "dest": "out", "min_score": 0.0, "caption_url": LENS})
     assert resp.status_code == 200
     assert resp.json()["captioned"] is True
@@ -296,10 +296,10 @@ def test_export_refuses_a_caption_url_whose_host_is_not_configured(
 ) -> None:
     client, exports, scan_id = scanned
     seen = _lens(monkeypatch, address=address)
-    monkeypatch.setenv("CURATOR_CAPTION_ALLOWED_HOSTS", allowed)
+    monkeypatch.setenv("ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS", allowed)
     resp = client.post("/export", json={"scan_id": scan_id, "dest": "out", "min_score": 0.0, "caption_url": url})
     assert resp.status_code == 400
-    assert "CURATOR_CAPTION_ALLOWED_HOSTS" in resp.json()["detail"] and url not in resp.json()["detail"]
+    assert "ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS" in resp.json()["detail"] and url not in resp.json()["detail"]
     assert not (exports / "out").exists() and seen == []
     # The engine refuses it too, so the CLI and a direct caller can't send it either.
     assert _post_manifest_to_lens(_manifest(exports), url) is False and seen == []
@@ -310,10 +310,10 @@ def test_an_empty_caption_host_config_names_the_variable_to_set(
 ) -> None:
     client, _, scan_id = scanned
     _lens(monkeypatch)
-    monkeypatch.delenv("CURATOR_CAPTION_ALLOWED_HOSTS", raising=False)
+    monkeypatch.delenv("ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS", raising=False)
     resp = client.post("/export", json={"scan_id": scan_id, "dest": "out", "min_score": 0.0, "caption_url": LENS})
     assert resp.status_code == 400
-    assert "no caption host is configured: set CURATOR_CAPTION_ALLOWED_HOSTS" in resp.json()["detail"]
+    assert "no caption host is configured: set ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS" in resp.json()["detail"]
 
 
 def test_export_hands_off_to_a_configured_public_lens(
@@ -321,7 +321,7 @@ def test_export_hands_off_to_a_configured_public_lens(
 ) -> None:
     client, _, scan_id = scanned
     seen = _lens(monkeypatch, address="93.184.215.14")
-    monkeypatch.setenv("CURATOR_CAPTION_ALLOWED_HOSTS", "lens.example.com")
+    monkeypatch.setenv("ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS", "lens.example.com")
     resp = client.post(
         "/export", json={"scan_id": scan_id, "dest": "out", "min_score": 0.0, "caption_url": PUBLIC_LENS}
     )
@@ -341,5 +341,5 @@ def test_export_hands_off_to_a_configured_public_lens(
     ],
 )
 def test_caption_host_entries(monkeypatch: pytest.MonkeyPatch, entry: str, url: str, ok: bool) -> None:
-    monkeypatch.setenv("CURATOR_CAPTION_ALLOWED_HOSTS", entry)
+    monkeypatch.setenv("ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS", entry)
     assert (export.caption_url_problem(url) is None) is ok

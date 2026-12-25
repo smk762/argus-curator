@@ -197,7 +197,7 @@ def _lens(monkeypatch: pytest.MonkeyPatch, status: int = 200) -> list[httpx.Requ
             cortex_net.fetch, resolve=lambda host, port: ["10.0.0.5"], transport=httpx.MockTransport(handler)
         ),
     )
-    monkeypatch.setenv("CURATOR_CAPTION_ALLOWED_HOSTS", "lens:8100")
+    monkeypatch.setenv("ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS", "lens:8100")
     return seen
 
 

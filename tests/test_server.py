@@ -583,8 +583,8 @@ def test_delete_removes_any_image_in_the_scan(tmp_path: Path) -> None:
 
 
 def test_delete_without_the_gate_takes_only_under_18_exposed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CURATOR_ALLOW_DELETE", raising=False)
-    monkeypatch.delenv("CURATOR_DEVMODE", raising=False)
+    monkeypatch.delenv("ARGUS_CURATOR_ALLOW_DELETE", raising=False)
+    monkeypatch.delenv("ARGUS_CURATOR_DEVMODE", raising=False)
     root, cache = _seed_delete_scan(tmp_path)
     minor, adult = root / "minor.png", root / "adult.png"
     client = TestClient(create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root)))
@@ -599,10 +599,10 @@ def test_delete_without_the_gate_takes_only_under_18_exposed(tmp_path: Path, mon
     assert ok.status_code == 200 and not minor.exists()
 
 
-@pytest.mark.parametrize("env", ["CURATOR_ALLOW_DELETE", "CURATOR_DEVMODE"])
+@pytest.mark.parametrize("env", ["ARGUS_CURATOR_ALLOW_DELETE", "ARGUS_CURATOR_DEVMODE"])
 def test_delete_gate_opens_from_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: str) -> None:
-    monkeypatch.delenv("CURATOR_ALLOW_DELETE", raising=False)
-    monkeypatch.delenv("CURATOR_DEVMODE", raising=False)
+    monkeypatch.delenv("ARGUS_CURATOR_ALLOW_DELETE", raising=False)
+    monkeypatch.delenv("ARGUS_CURATOR_DEVMODE", raising=False)
     monkeypatch.setenv(env, "1")
     root, cache = _seed_delete_scan(tmp_path)
     client = TestClient(create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root)))
@@ -1211,7 +1211,7 @@ def test_cors_explicit_star_never_reflects_with_credentials(
     Origin it is sent — the exact hole the allow-list exists to close.
     """
     if via == "env":
-        monkeypatch.setenv("CURATOR_CORS_ORIGINS", "*")
+        monkeypatch.setenv("ARGUS_CURATOR_CORS_ORIGINS", "*")
         app = create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"))
     else:
         app = create_app(open_without_token=True, cors_origins=["*"], cache_dir=str(tmp_path / "cache"))
@@ -1222,8 +1222,8 @@ def test_cors_explicit_star_never_reflects_with_credentials(
 
 
 def test_cors_origins_from_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """CURATOR_CORS_ORIGINS is the deployment knob — cover its parsing."""
-    monkeypatch.setenv("CURATOR_CORS_ORIGINS", " https://a.example , https://b.example ")
+    """ARGUS_CURATOR_CORS_ORIGINS is the deployment knob — cover its parsing."""
+    monkeypatch.setenv("ARGUS_CURATOR_CORS_ORIGINS", " https://a.example , https://b.example ")
     client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache")))
     for origin in ("https://a.example", "https://b.example"):
         resp = client.get("/health", headers={"Origin": origin})
@@ -1420,10 +1420,10 @@ def test_a_rebound_host_is_refused_on_websocket_and_unknown_scopes() -> None:
 
 
 def test_upload_from_a_trusted_host_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A UI proxied onto this host by DNS name passes once CURATOR_TRUSTED_HOSTS names it."""
+    """A UI proxied onto this host by DNS name passes once ARGUS_CURATOR_TRUSTED_HOSTS names it."""
     root = tmp_path / "mount"
     root.mkdir()
-    monkeypatch.setenv("CURATOR_TRUSTED_HOSTS", "morpheus, testserver")
+    monkeypatch.setenv("ARGUS_CURATOR_TRUSTED_HOSTS", "morpheus, testserver")
     client = TestClient(
         create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(root)),
         base_url="http://testserver",
@@ -1525,7 +1525,7 @@ def test_wildcard_does_not_revoke_writes_from_a_named_origin(tmp_path: Path) -> 
 
 
 # ---------------------------------------------------------------------------
-# CURATOR_ALLOW_MOVE is the only gate on the destructive transfer mode, and it
+# ARGUS_CURATOR_ALLOW_MOVE is the only gate on the destructive transfer mode, and it
 # is parsed by argus_cortex.server.env_flag. Every other move test passes
 # allow_move= directly, so without these the env path — the one operators
 # actually use — is never executed.
@@ -1547,28 +1547,28 @@ def test_wildcard_does_not_revoke_writes_from_a_named_origin(tmp_path: Path) -> 
     ],
 )
 def test_allow_move_env_parsing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str, expected: bool) -> None:
-    monkeypatch.setenv("CURATOR_ALLOW_MOVE", value)
+    monkeypatch.setenv("ARGUS_CURATOR_ALLOW_MOVE", value)
     client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache")))
     assert client.get("/health").json()["allow_move"] is expected
 
 
 def test_a_mistyped_allow_move_refuses_to_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A set but unrecognised value stops the server, naming the variable (argus-cortex 0.21's env_flag)."""
-    monkeypatch.setenv("CURATOR_ALLOW_MOVE", "enabled")
-    with pytest.raises(ValueError, match="CURATOR_ALLOW_MOVE"):
+    monkeypatch.setenv("ARGUS_CURATOR_ALLOW_MOVE", "enabled")
+    with pytest.raises(ValueError, match="ARGUS_CURATOR_ALLOW_MOVE"):
         create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"))
 
 
 def test_allow_move_env_defaults_off_when_unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """create_app reads CURATOR_ALLOW_MOVE (env_flag). The test clears it, so a shell that set it cannot flip the result."""
-    monkeypatch.delenv("CURATOR_ALLOW_MOVE", raising=False)
+    """create_app reads ARGUS_CURATOR_ALLOW_MOVE (env_flag). The test clears it, so a shell that set it cannot flip the result."""
+    monkeypatch.delenv("ARGUS_CURATOR_ALLOW_MOVE", raising=False)
     client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache")))
     assert client.get("/health").json()["allow_move"] is False
 
 
 def test_allow_move_argument_overrides_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An explicit allow_move= wins; the env var is only the default."""
-    monkeypatch.setenv("CURATOR_ALLOW_MOVE", "1")
+    monkeypatch.setenv("ARGUS_CURATOR_ALLOW_MOVE", "1")
     client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), allow_move=False))
     assert client.get("/health").json()["allow_move"] is False
 
@@ -2764,7 +2764,7 @@ def test_faces_body_says_when_the_person_check_failed(client: TestClient, monkey
 
 
 def test_an_upload_cap_under_one_byte_stops_the_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CURATOR_MAX_UPLOAD_MB", "1e-7")
+    monkeypatch.setenv("ARGUS_CURATOR_MAX_UPLOAD_MB", "1e-7")
     with pytest.raises(ValueError, match="at least one byte"):
         create_app(open_without_token=True, cache_dir=str(tmp_path / "c"))
 

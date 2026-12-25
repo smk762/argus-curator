@@ -37,22 +37,21 @@ DNS-rebinding page cannot do it by pointing its own name at loopback.
 ## Roots, moves and deletes
 
 Request-supplied paths are treated as untrusted: scan folders resolve under
-`--source-root` (env: `ARGUS_CURATOR_SCAN_ROOT` / `CURATOR_SOURCE_PATH`) and
-export destinations under `--export-root` (`ARGUS_CURATOR_EXPORT_ROOT` /
-`CURATOR_EXPORT_PATH`). Traversal escapes are refused, and scan/export refuse
+`--source-root` (env: `ARGUS_CURATOR_SCAN_ROOT`) and
+export destinations under `--export-root` (`ARGUS_CURATOR_EXPORT_ROOT`). Traversal escapes are refused, and scan/export refuse
 outright when their root is not configured. Both roots are needed to export:
 the destination resolves under the export root, and the scan being exported
 must itself lie under the source root — a `scan_id` is data from a store the
 CLI also writes to, so its folder is re-checked rather than trusted (the same
 check applies to `/thumb?scan_id=`). The destructive `mode: "move"` is
 rejected unless the server is started with `--allow-move`
-(`CURATOR_ALLOW_MOVE=1`). Likewise `POST /scan/{id}/delete` removes only
+(`ARGUS_CURATOR_ALLOW_MOVE=1`). Likewise `POST /scan/{id}/delete` removes only
 images MiVOLO reads as under 18 with an exposed score (the
 [under-18 rule](moderation.md#the-under-18-rule-minor-exposed)) unless the server is
-started with `--allow-delete` (`CURATOR_ALLOW_DELETE=1`, or `CURATOR_DEVMODE=1`),
+started with `--allow-delete` (`ARGUS_CURATOR_ALLOW_DELETE=1`, or `ARGUS_CURATOR_DEVMODE=1`),
 which lets it delete any scanned image. `--cors` allows only the localhost dev
 frontend (:3000); allow-list other origins with `--cors-origin <origin>`
-(`CURATOR_CORS_ORIGINS`), or use `--cors-any` for a credential-less wildcard
+(`ARGUS_CURATOR_CORS_ORIGINS`), or use `--cors-any` for a credential-less wildcard
 on public demos. A literal `*` in the allow-list is treated as `--cors-any`
 (wildcard without credentials), never as origin reflection.
 
@@ -77,7 +76,7 @@ including `GET /image`, `/thumb`, `/scan/{id}`, `/scans` and `/folders`, is
 refused (403) unless `Host` is an IP literal (shorthand forms such as `127.1`
 included), `localhost`, or a name in `--trusted-host`. A UI proxied onto
 this server under a DNS name (`http://<LAN_HOST>:8101`) must list that name with
-`--trusted-host <LAN_HOST>` (`CURATOR_TRUSTED_HOSTS=<LAN_HOST>`, comma-separated,
+`--trusted-host <LAN_HOST>` (`ARGUS_CURATOR_TRUSTED_HOSTS=<LAN_HOST>`, comma-separated,
 no port), or its reads and its writes get 403. `--cors` does not authenticate
 anything: it allow-lists the localhost dev frontend for reads, and the
 write-guard still refuses a cross-site write.
@@ -88,7 +87,7 @@ write-guard still refuses a cross-site write.
 |---|---|
 | `GET  /health` | Liveness, as argus-cortex's `ServiceHealth` (`service`, `version`, `status`, `started_at`, `wire` with `manifest_version` and `speech_manifest_version`, `service_version`, `peer`, …) with curator's own fields beside it. `status` is `ok` whenever it answers: curator probes no detector server here (`GET /detectors` says which are configured). `GET /health?checks=0` is the same body, for container healthchecks and other services' probes. `api_token_required` says whether a write needs `ARGUS_CURATOR_API_TOKEN` now ([API token](#api-token)). `faces` is true when `POST /faces` can run (InsightFace and MiVOLO). `minor_exposed` is the under-18 rule in use, `frame` or `overlap` (`ARGUS_CURATOR_MINOR_EXPOSED`). |
 | `GET  /detectors` | `{ torch, cuda, clip, insightface, onnxruntime, fairface, mivolo, bodies, places365, garments, nudenet, erax, watermark, singguard, puppet, speech, dnsmos, speaker_model, … }` |
-| `POST /faces` | One image in memory (raw bytes or multipart), at most `CURATOR_MAX_UPLOAD_MB` (else 413). `{ source: mivolo, faces: [{ age_estimate_years, bbox }] }`. Writes nothing. |
+| `POST /faces` | One image in memory (raw bytes or multipart), at most `ARGUS_CURATOR_MAX_UPLOAD_MB` (else 413). `{ source: mivolo, faces: [{ age_estimate_years, bbox }] }`. Writes nothing. |
 | `GET  /guard/policies` | Each SingGuard policy a scan can name: `{ singguard, policies: [{ name, recorded, source, text, error }] }` |
 | `GET  /folders?path=<rel>` | Browse Docker-mounted folders under the source root (for the UI picker) |
 | `POST /scan/folder` | Scan + score + dedup + face-cluster → `ScanSummary`. With `target_profile.modality` `speech`, scores the folder's WAV/FLAC clips instead (rows in `clips`; see [Speech scans](speech.md)) |
@@ -96,8 +95,8 @@ write-guard still refuses a cross-site write.
 | `GET  /thumb?path=<rel>&scan_id=<id>` | `image/webp` thumbnail from the mount, of the cropped frame when that scan cropped it |
 | `GET  /image?path=<rel>&scan_id=<id>` | Original image bytes, same containment as `/thumb` |
 | `POST /scan/{scan_id}/select` | Dry-run of the export filter, cap, ranking and split → `{total, kept, rank, train, held_out, rows: [{rel_path, abs_path, kept, keep_reason, rank, split}]}`, kept rows first and best first. Read `kept` for whether a row is in the selection; `keep_reason` is why it was left out, empty when kept. Writes nothing. See [Ranking, max_keep and splits](#ranking-max_keep-and-splits). A speech scan's rows carry `speaker_id` (and `consent_distance` under `speech.consent_record`, [consented voice binding](speech.md#consented-voice-binding)), and `speech` the hours kept ([Speech scans](speech.md#select-and-export)) |
-| `POST /scan/{scan_id}/delete` | Delete source files in the scan (`rel_path` or `rel_paths`, all or nothing: a path not in the scan is a 404, a running scan a 409) and drop their rows → `{rel_paths, total}`. Any image needs `--allow-delete` / `CURATOR_ALLOW_DELETE=1` / `CURATOR_DEVMODE=1` (else 403 unless under-18 exposed); `/health` reports `delete_any` |
-| `POST /upload` | Multipart image upload (`files` + `folder`) into a folder under the source root. Each file is capped at `CURATOR_MAX_UPLOAD_MB` (default 50); a larger one is a 413 and nothing is saved |
+| `POST /scan/{scan_id}/delete` | Delete source files in the scan (`rel_path` or `rel_paths`, all or nothing: a path not in the scan is a 404, a running scan a 409) and drop their rows → `{rel_paths, total}`. Any image needs `--allow-delete` / `ARGUS_CURATOR_ALLOW_DELETE=1` / `ARGUS_CURATOR_DEVMODE=1` (else 403 unless under-18 exposed); `/health` reports `delete_any` |
+| `POST /upload` | Multipart image upload (`files` + `folder`) into a folder under the source root. Each file is capped at `ARGUS_CURATOR_MAX_UPLOAD_MB` (default 50); a larger one is a 413 and nothing is saved |
 | `POST /export` | Structure-preserving transfer + manifest → `ExportResult`. A speech scan exports its clips, a `.txt` transcript beside each and `speech_manifest.jsonl` (`modality: speech`; needs `speech.corpus` and `speech.license`, or `speech.consent_record`) |
 | `POST /scan/folder/stream` | Same as `/scan/folder`, streaming live progress over SSE |
 | `POST /export/stream` | Same as `/export`, streaming per-file transfer progress over SSE |
@@ -192,7 +191,7 @@ never the value. A puppet that is down or failing never fails the scan.
   "exclude_references": false,      // optional: keep the scan's reference images out
   "split": null, "split_part": "train",        // optional train/held-out split; export one part
   "write_manifest": true,
-  "caption_url": null,              // optional: POST manifest to argus-lens (internal hosts: CURATOR_CAPTION_ALLOWED_HOSTS)
+  "caption_url": null,              // optional: POST manifest to argus-lens (internal hosts: ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS)
   "carry_sidecars": false,          // optional: transfer .txt / .xmp / .json sidecars with each image
   "run_stats": null                 // optional: client JSON written to <dest>/run_stats.json
 }
@@ -201,7 +200,7 @@ never the value. A puppet that is down or failing never fails the scan.
 `write_manifest` writes `manifest.jsonl` into the destination; see
 [Manifest](manifest.md) for its rows. `caption_url` then POSTs it to argus-lens
 through argus-cortex's `net.fetch`, and only to a host listed in
-`CURATOR_CAPTION_ALLOWED_HOSTS`, public or not (comma-separated `host`, any
+`ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS`, public or not (comma-separated `host`, any
 port, or `host:port`, e.g. `lens:8100`). Any other host, or any `caption_url`
 while the variable is empty, is refused with 400 before anything is transferred. The POST carries lens's service
 token, `LENS_API_TOKEN` or else `ARGUS_LENS_API_TOKEN` (argus-cortex `peers.peer_auth_headers`), which a lens off
@@ -322,7 +321,7 @@ part by the same fields with `split_part`.
 ## Scan cache
 
 Scans are cached on disk (keyed by `scan_id`, default `~/.cache/argus_curator/scans`,
-override with `CURATOR_CACHE_DIR`). This is what makes paginated `GET /scan/{id}`
+override with `ARGUS_CURATOR_CACHE_DIR`). This is what makes paginated `GET /scan/{id}`
 and export-by-id work without recomputing. `POST /scans/purge` empties it (and
 stops a scan that is writing to it first); nothing else on disk is touched.
 A streamed scan saves snapshots as it runs, and marks them with a

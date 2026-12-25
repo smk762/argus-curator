@@ -17,14 +17,13 @@ import uuid
 import numpy as np
 from argus_cortex.moderation.transport import CheckFailed, post_json, service_url
 
+from argus_curator import declared
 from argus_curator.remote import MAX_FAILURES_WITHOUT_SUCCESS, RemoteService
 
 __all__ = ["URL_ENV", "EchoTranscriber", "SttFailed", "client", "configured"]
 
 PEER = "whisper"  # the argus.peer label of argus-echo's STT engine
-URL_ENV = "ARGUS_CURATOR_STT_URL"
-TIMEOUT_ENV = "ARGUS_CURATOR_STT_TIMEOUT"
-WORKERS_ENV = "ARGUS_CURATOR_STT_WORKERS"  # unused: clips go one at a time
+URL_ENV = declared.STT_URL.name
 DEFAULT_TIMEOUT = 120.0  # a cold engine loads its model inside the first request
 # echo answers 503 while another request is loading the model or every slot is taken.
 ATTEMPTS = 3
@@ -99,7 +98,7 @@ class EchoTranscriber:
         return text
 
 
-SERVICE = RemoteService(PEER, URL_ENV, TIMEOUT_ENV, WORKERS_ENV, EchoTranscriber, DEFAULT_TIMEOUT, 1)
+SERVICE = RemoteService(PEER, URL_ENV, declared.STT_TIMEOUT, None, EchoTranscriber, DEFAULT_TIMEOUT, 1)
 
 
 def client() -> EchoTranscriber | None:

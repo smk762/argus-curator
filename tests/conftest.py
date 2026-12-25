@@ -11,6 +11,8 @@ import pytest
 from hypothesis import settings as _hyp
 from PIL import Image, ImageFilter
 
+from argus_curator import declared
+
 # The server refuses a DNS Host (DNS rebinding). Starlette's default Host is
 # "testserver", which would 403 every request. Tests that need a DNS name pass
 # base_url themselves.
@@ -33,72 +35,24 @@ _hyp.register_profile("dev", deadline=None)
 _hyp.register_profile("deep", deadline=None, max_examples=3000)
 _hyp.load_profile(os.environ.get("HYPOTHESIS_PROFILE") or ("ci" if os.environ.get("CI") else "dev"))
 
-# Every env var that feeds server/store configuration. These are exactly the
-# ones docker-compose.yaml and the README tell operators to export, so a dev
-# box or CI job with them set would otherwise reconfigure the app under test —
-# flipping the "refuses without a root" assertions and letting a failing upload
-# test write real files into the ambient source root.
+# Every variable curator declares, old names included. These are what docker-compose.yaml and the README tell
+# operators to export, so a dev box or CI job with them set would otherwise reconfigure the app under test: a real
+# NudeNet or puppet URL turns that opt-out check on for every scan, a service token closes the write routes, and an
+# ambient source root lets a failing upload test write real files.
 _CONFIG_ENV = (
-    "ARGUS_CURATOR_SCAN_ROOT",
-    "ARGUS_CURATOR_EXPORT_ROOT",
-    "CURATOR_SOURCE_PATH",
-    "CURATOR_EXPORT_PATH",
-    "CURATOR_ALLOW_MOVE",
-    "CURATOR_CORS_ORIGINS",
-    "CURATOR_TRUSTED_HOSTS",
-    "CURATOR_CACHE_DIR",
-    "CURATOR_MAX_UPLOAD_MB",
-    "CURATOR_CAPTION_ALLOWED_HOSTS",
-    "ARGUS_CURATOR_FAIRFACE_MODEL",
-    "ARGUS_CURATOR_MIVOLO_MODEL",
-    "ARGUS_CURATOR_PLACES365_MODEL",
-    "ARGUS_CURATOR_GARMENTS_MODEL",
-    # A real NudeNet server in the shell would turn the opt-out check on for
-    # every scan under test.
-    "ARGUS_CURATOR_NUDENET_URL",
-    "ARGUS_CURATOR_NUDENET_TIMEOUT",
-    "ARGUS_CURATOR_NUDENET_WORKERS",
-    "ARGUS_CURATOR_SINGGUARD_URL",
-    "ARGUS_CURATOR_SINGGUARD_TIMEOUT",
-    "ARGUS_CURATOR_SINGGUARD_WORKERS",
-    "ARGUS_CURATOR_SINGGUARD_THINKING",
-    "ARGUS_CURATOR_SINGGUARD_THINKING_ALLOWED",
-    "ARGUS_CURATOR_SINGGUARD_POLICY_FILE",
-    "ARGUS_CURATOR_WATERMARK_URL",
-    "ARGUS_CURATOR_WATERMARK_TIMEOUT",
-    "ARGUS_CURATOR_WATERMARK_WORKERS",
-    # The body-pose stage is opt-out like NudeNet: a puppet URL in the shell would turn it on.
-    "ARGUS_CURATOR_PUPPET_URL",
-    "ARGUS_CURATOR_STT_URL",
-    "ARGUS_CURATOR_STT_TIMEOUT",
-    "ARGUS_CURATOR_PUPPET_TIMEOUT",
-    "ARGUS_CURATOR_PUPPET_WORKERS",
-    "ARGUS_CURATOR_PUPPET_MAX_SET",
-    "ARGUS_CURATOR_PUPPET_MAX_JSON_BYTES",
-    # The under-18 rule; tests pick a mode explicitly where it matters.
-    "ARGUS_CURATOR_MINOR_EXPOSED",
-    # The GPU coordinator: a broker URL alone selects argus-iris (cortex 0.15), and
-    # the server would register with it at startup.
-    "ARGUS_GPU_COORDINATOR",
-    "ARGUS_GPU_BROKER_URL",
-    "ARGUS_GPU_BROKER_TOKEN",
-    "ARGUS_GPU_TENANT",
-    "ARGUS_GPU_TENANT_MANIFEST",
-    # The suite-wide peer URLs (argus_cortex.peers): each is the fallback for curator's own variable above, so
+    *(name for setting in declared.SETTINGS for name in (setting.name, *setting.aliases)),
+    # The suite-wide peer URLs (argus_cortex.peers): each is the fallback for curator's own variable, so
     # one in the shell would configure that server for every scan under test.
     "ARGUS_NUDENET_URL",
     "ARGUS_ERAX_URL",
     "ARGUS_WATERMARK_URL",
     "ARGUS_SINGGUARD_URL",
+    "ARGUS_GUARD_JUDGE_URL",
     "ARGUS_PUPPET_URL",
     "ARGUS_WHISPER_URL",
-    # Service tokens (cortex ADR-0012): curator's own would close the write routes under test, and a peer's
-    # would be sent to the fakes. Tests set them explicitly.
-    "ARGUS_CURATOR_API_TOKEN",
-    "ARGUS_LENS_API_TOKEN",
-    "LENS_API_TOKEN",
-    "ARGUS_PUPPET_API_TOKEN",
-    "ARGUS_PLAIN_HTTP_KEY_HOSTS",
+    # Cortex's own, which curator does not declare.
+    "ARGUS_GPU_TENANT",
+    "ARGUS_GPU_TENANT_MANIFEST",
     # What a container is told about itself; /health reports them.
     "ARGUS_BUILD",
     "ARGUS_PEER",
@@ -119,7 +73,7 @@ def hermetic_env(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempP
     # The CLI saves each scan to the default store. Unset, that is
     # ~/.cache/argus_curator/scans, which a running curator serves from, so its
     # scan list filled with pytest folders.
-    monkeypatch.setenv("CURATOR_CACHE_DIR", str(tmp_path_factory.mktemp("scans")))
+    monkeypatch.setenv("ARGUS_CURATOR_CACHE_DIR", str(tmp_path_factory.mktemp("scans")))
     from argus_curator import runtime
 
     monkeypatch.setattr(runtime, "MODEL_DIR", tmp_path_factory.mktemp("models"))

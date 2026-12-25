@@ -25,6 +25,9 @@ from argus_cortex.gpu import (
     free_vram_mb,
 )
 from argus_cortex.hashing import sha256_file
+from argus_cortex.settings import Setting
+
+from argus_curator import declared
 
 # The model loaders check downloaded weights with this name.
 sha256 = sha256_file
@@ -52,8 +55,8 @@ class ScanCancelled(RuntimeError):
     """
 
 
-def configured_path(env: str, default_name: str) -> Path:
-    configured = os.environ.get(env, "").strip()
+def configured_path(setting: Setting, default_name: str) -> Path:
+    configured = setting.get()
     return Path(configured).expanduser() if configured else MODEL_DIR / default_name
 
 
@@ -119,7 +122,7 @@ def providers(device: str) -> list[str]:
 # lease then waited on memory it held itself (#189). Every CUDA session curator
 # builds (its own, and InsightFace's) takes these options instead: the arena grows
 # only by what an allocation asks, up to GPU_MEM_LIMIT_ENV per session.
-GPU_MEM_LIMIT_ENV = "ARGUS_CURATOR_GPU_MEM_LIMIT_MB"
+GPU_MEM_LIMIT_ENV = declared.GPU_MEM_LIMIT_MB.name
 DEFAULT_GPU_MEM_LIMIT_MB = 1024
 
 
@@ -128,7 +131,7 @@ def gpu_mem_limit_mb() -> int:
 
     A value that is not a positive whole number falls back to the default.
     """
-    raw = os.environ.get(GPU_MEM_LIMIT_ENV, "").strip()
+    raw = declared.GPU_MEM_LIMIT_MB.get() or ""
     try:
         mb = int(raw)
     except ValueError:

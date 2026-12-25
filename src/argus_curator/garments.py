@@ -25,6 +25,7 @@ import numpy as np
 import structlog
 from PIL import Image
 
+from argus_curator import declared
 from argus_curator.imagedata import ImageData, load
 from argus_curator.models import GARMENT_LABELS, GarmentConfig, GarmentDetection, ImageResult
 from argus_curator.runtime import (
@@ -43,7 +44,7 @@ from argus_curator.runtime import (
 
 logger = structlog.get_logger()
 
-MODEL_ENV = "ARGUS_CURATOR_GARMENTS_MODEL"
+MODEL_ENV = declared.GARMENTS_MODEL.name
 DEFAULT_MODEL_NAME = "yolos_fashionpedia.onnx"
 
 HF_REPO = "valentinafevu/yolos-fashionpedia"
@@ -62,7 +63,7 @@ _EDGE_MARGIN = 0.01
 
 def model_path() -> Path:
     """Where the converted garment-detector ONNX model is read from."""
-    return configured_path(MODEL_ENV, DEFAULT_MODEL_NAME)
+    return configured_path(declared.GARMENTS_MODEL, DEFAULT_MODEL_NAME)
 
 
 def garments_available() -> bool:

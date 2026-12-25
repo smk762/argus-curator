@@ -37,6 +37,7 @@ from pathlib import Path
 import numpy as np
 from argus_cortex.hashing import sha256_cached
 
+from argus_curator import declared
 from argus_curator.dnsmos import resample
 from argus_curator.models import ClipResult, SpeakerCluster
 from argus_curator.runtime import (
@@ -48,7 +49,7 @@ from argus_curator.runtime import (
     providers,
 )
 
-MODEL_ENV = "ARGUS_CURATOR_SPEAKER_MODEL"
+MODEL_ENV = declared.SPEAKER_MODEL.name
 DEFAULT_MODEL_NAME = "wespeaker_voxceleb_ecapa512_lm.onnx"
 MODEL_REPO = "Wespeaker/wespeaker-ecapa-tdnn512-LM"
 MODEL_REVISION = "a2f3dcb1c8702caccc7a55ceb57f5e8d1842112b"
@@ -86,7 +87,7 @@ REFINE_PASSES = 3
 
 def model_path() -> Path:
     """Where the speaker-embedding ONNX model is read from."""
-    return configured_path(MODEL_ENV, DEFAULT_MODEL_NAME)
+    return configured_path(declared.SPEAKER_MODEL, DEFAULT_MODEL_NAME)
 
 
 def speaker_model_available() -> bool:

@@ -26,19 +26,21 @@ from argus_cortex.moderation.nudenet import (
     to_result,  # noqa: F401 - re-exported
 )
 
+from argus_curator import declared
 from argus_curator.imagedata import ImageData
 from argus_curator.models import ImageResult, NsfwConfig
 from argus_curator.remote import RemoteService, check_all
 from argus_curator.runtime import ModelUnavailable
 
-URL_ENV = "ARGUS_CURATOR_NUDENET_URL"
-TIMEOUT_ENV = "ARGUS_CURATOR_NUDENET_TIMEOUT"
-WORKERS_ENV = "ARGUS_CURATOR_NUDENET_WORKERS"
+URL_ENV = declared.NUDENET_URL.name
+WORKERS_ENV = declared.NUDENET_WORKERS.name
 DEFAULT_TIMEOUT = 30.0
 DEFAULT_WORKERS = 4
 
 PEER = "nudenet"
-SERVICE = RemoteService(PEER, URL_ENV, TIMEOUT_ENV, WORKERS_ENV, NudeNetClient, DEFAULT_TIMEOUT, DEFAULT_WORKERS)
+SERVICE = RemoteService(
+    PEER, URL_ENV, declared.NUDENET_TIMEOUT, declared.NUDENET_WORKERS, NudeNetClient, DEFAULT_TIMEOUT, DEFAULT_WORKERS
+)
 
 
 def client() -> NudeNetClient | None:

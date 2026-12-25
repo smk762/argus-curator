@@ -11,7 +11,6 @@ disagree on what is kept, in what order, or in which part of a split.
 
 from __future__ import annotations
 
-import os
 import re
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping
@@ -23,6 +22,7 @@ import numpy as np
 from argus_cortex.moderation import DEFAULT_EXPOSED_LABELS, rule_matches
 from argus_cortex.moderation.nudenet import MIN_REPORTED_SCORE
 
+from argus_curator import declared
 from argus_curator.garments import outfit, outfit_similarity
 from argus_curator.models import (
     ExportRequest,
@@ -52,7 +52,7 @@ MINOR_AGE_YEARS = 18.0
 # default and argus-darkroom's rule: a young age anywhere in the frame plus any
 # exposure. "overlap": curator's older rule, which also places the exposure on a
 # young person's box. Operator configuration only, never a request field.
-MINOR_EXPOSED_ENV = "ARGUS_CURATOR_MINOR_EXPOSED"
+MINOR_EXPOSED_ENV = declared.MINOR_EXPOSED.name
 MinorExposedMode = Literal["frame", "overlap"]
 MINOR_EXPOSED_MODES: tuple[str, ...] = get_args(MinorExposedMode)
 DEFAULT_MINOR_EXPOSED: MinorExposedMode = "frame"
@@ -77,7 +77,7 @@ def check_minor_exposed_mode(value: str) -> MinorExposedMode:
 
 def minor_exposed_mode() -> MinorExposedMode:
     """The configured under-18 rule: ``ARGUS_CURATOR_MINOR_EXPOSED``, ``frame`` when unset or blank."""
-    raw = os.environ.get(MINOR_EXPOSED_ENV, "").strip()
+    raw = declared.MINOR_EXPOSED.get()
     return check_minor_exposed_mode(raw) if raw else DEFAULT_MINOR_EXPOSED
 
 

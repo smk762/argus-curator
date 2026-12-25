@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from argus_curator import declared
 from argus_curator.runtime import (
     IMAGENET_MEAN,
     IMAGENET_STD,
@@ -34,7 +35,7 @@ from argus_curator.runtime import (
     softmax,
 )
 
-MODEL_ENV = "ARGUS_CURATOR_MIVOLO_MODEL"
+MODEL_ENV = declared.MIVOLO_MODEL.name
 DEFAULT_MODEL_NAME = "mivolo_v2_d1_384.onnx"
 
 # The checkpoint mivolo-convert fetches, pinned by commit and content hash so a
@@ -55,7 +56,7 @@ _ABSENT = np.broadcast_to(((0.0 - IMAGENET_MEAN) / IMAGENET_STD)[:, None, None],
 
 def model_path() -> Path:
     """Where the converted MiVOLO ONNX model is read from."""
-    return configured_path(MODEL_ENV, DEFAULT_MODEL_NAME)
+    return configured_path(declared.MIVOLO_MODEL, DEFAULT_MODEL_NAME)
 
 
 def get_session(providers: list[str]):

@@ -35,7 +35,7 @@ CORPUS_FLAGS = ["--corpus", "Common Voice pt", "--license", "CC0-1.0"]
 
 @pytest.fixture
 def cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("CURATOR_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("ARGUS_CURATOR_CACHE_DIR", str(tmp_path / "cache"))
     return tmp_path / "cache"
 
 

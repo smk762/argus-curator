@@ -166,7 +166,7 @@ the token is unset, which is [ADR 0014](docs/adr/0014-require-a-service-token-fo
 `--cors` allow-lists the localhost dev frontend; it does not authenticate writes, and a cross-site write is still
 refused. Every request is also refused unless its `Host` is an IP literal, `localhost`, or a `--trusted-host`
 name, so a DNS-rebinding page cannot read or write a loopback server. Each uploaded file is capped at
-`CURATOR_MAX_UPLOAD_MB` (default 50 MiB; a larger one gets 413).
+`ARGUS_CURATOR_MAX_UPLOAD_MB` (default 50 MiB; a larger one gets 413).
 
 An image with a MiVOLO age under 18 and any exposed nudity score in the frame
 is never kept, whatever the request. `ARGUS_CURATOR_MINOR_EXPOSED=overlap`
@@ -214,7 +214,7 @@ shared `TargetProfile`, the real exported path, and the primary face's
 measurements. argus-lens batch-captions it with no remapping; set
 `caption_url` on the export request to POST it straight to lens for a
 one-click curate-then-caption run. Only a host listed in
-`CURATOR_CAPTION_ALLOWED_HOSTS` is sent the manifest, public or not
+`ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS` is sent the manifest, public or not
 (comma-separated `host` or `host:port`, e.g. `lens:8100`; a bare `host` allows
 any port). Empty by default, so the hand-off is off until you name your lens:
 any other `caption_url` is refused with 400. The rows, their versions (currently 2.3)

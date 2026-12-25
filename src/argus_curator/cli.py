@@ -1556,7 +1556,7 @@ def serve(
     ),
     cors: bool = Option(False, "--cors", help="Enable CORS for the localhost dev frontend (:3000)"),
     cors_origin: list[str] = Option(
-        [], "--cors-origin", help="Allowed CORS origin (repeatable; implies CORS; or CURATOR_CORS_ORIGINS)"
+        [], "--cors-origin", help="Allowed CORS origin (repeatable; implies CORS; or ARGUS_CURATOR_CORS_ORIGINS)"
     ),
     cors_any: bool = Option(
         False, "--cors-any", help="Allow ANY origin, credential-less (public demos only; implies CORS)"
@@ -1565,7 +1565,7 @@ def serve(
         [],
         "--trusted-host",
         help="DNS name this server is reached by, whose requests are allowed (repeatable; or "
-        "CURATOR_TRUSTED_HOSTS). IP literals and localhost need none. Any other Host is refused.",
+        "ARGUS_CURATOR_TRUSTED_HOSTS). IP literals and localhost need none. Any other Host is refused.",
     ),
     source_root: str | None = Option(
         None, "--source-root", help="Root that scan/thumb/upload paths resolve under (ARGUS_CURATOR_SCAN_ROOT)"
@@ -1577,7 +1577,7 @@ def serve(
     allow_delete: bool = Option(
         False,
         "--allow-delete",
-        help="Let POST /scan/{id}/delete remove any scanned image (CURATOR_ALLOW_DELETE / CURATOR_DEVMODE; "
+        help="Let POST /scan/{id}/delete remove any scanned image (ARGUS_CURATOR_ALLOW_DELETE / ARGUS_CURATOR_DEVMODE; "
         "default: only under-18 exposed images)",
     ),
     minor_exposed: str | None = Option(None, "--minor-exposed", help=_MINOR_EXPOSED_HELP),
@@ -1602,14 +1602,15 @@ def serve(
     _apply_minor_exposed(minor_exposed)
     from argus_cortex.server import api_token_required, is_loopback_host
 
-    from argus_curator.server.app import API_TOKEN_ENV, create_app
+    from argus_curator import declared
+    from argus_curator.server.app import create_app
 
     # Without the token, the write routes stay open only on a server nothing off this machine can reach by its bind
     # address (cortex ADR-0012, docs/adr/0014).
     loopback = is_loopback_host(host)
-    if not loopback and not api_token_required(API_TOKEN_ENV, open_without_token=True):
+    if not loopback and not api_token_required(declared.API_TOKEN, open_without_token=True):
         typer.echo(
-            f"Warning: binding {host} with {API_TOKEN_ENV} unset: every write route (scan, select, upload, delete, "
+            f"Warning: binding {host} with {declared.API_TOKEN.name} unset: every write route (scan, select, upload, delete, "
             "export) answers 503 until it is set. Callers send it as Authorization: Bearer.",
             err=True,
         )
@@ -1620,8 +1621,8 @@ def serve(
         trusted_hosts=trusted_host or None,
         source_root=source_root,
         export_root=export_root,
-        allow_move=allow_move or None,  # None -> fall back to CURATOR_ALLOW_MOVE
-        allow_delete=allow_delete or None,  # None -> CURATOR_ALLOW_DELETE / CURATOR_DEVMODE
+        allow_move=allow_move or None,  # None -> fall back to ARGUS_CURATOR_ALLOW_MOVE
+        allow_delete=allow_delete or None,  # None -> ARGUS_CURATOR_ALLOW_DELETE / ARGUS_CURATOR_DEVMODE
         open_without_token=loopback,
     )
     uvicorn.run(application, host=host, port=port)
