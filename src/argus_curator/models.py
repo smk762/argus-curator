@@ -2390,7 +2390,8 @@ class SelectRequest(BaseModel):
     def _valid_as_export(self) -> SelectRequest:
         # ExportRequest owns the cross-field rules (age order, known scenes,
         # NSFW threshold range, rule names); run them here rather than copy them.
-        self.as_export_request()
+        validated = self.as_export_request()
+        self.guard_rules = validated.guard_rules
         return self
 
     def as_export_request(self) -> ExportRequest:

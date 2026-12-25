@@ -597,6 +597,8 @@ def drop_results(summary: ScanSummary, gone: Collection[str]) -> None:
         r.is_duplicate = False
         r.duplicate_of = None
         r.duplicate_kind = None
+    for key in gone:
+        vectors.pop(key, None)
     _mark_duplicates(results, summary.config, vectors, semantic_links)
     summary.similar_clusters = _assign_clusters(results)
 

@@ -867,7 +867,7 @@ def decide_selection(
         referenced = any(f.reference_distance is not None for r in results for f in r.faces)
         if fs_cluster is None and not referenced:
             counts = Counter(r.primary_face_cluster for r in results if r.passed and r.primary_face_cluster)
-            fs_cluster = counts.most_common(1)[0][0] if counts else None
+            fs_cluster = min(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0] if counts else None
 
     eligible: list[ImageResult] = []
     for r in results:
