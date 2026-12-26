@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- With both `ARGUS_LENS_API_TOKEN` and its old name `LENS_API_TOKEN` set, the caption hand-off now sends the first, as
+  lens itself reads them. It used to send the old one, which lens then refused with `401` when the two differed.
 - Curator's variables are all `ARGUS_CURATOR_*` now, declared in `argus_curator.declared`, and `.env.example` is
   generated from them (smk762/argus-cortex#409). **The old names still work** and log a deprecation warning once:
   `CURATOR_ALLOW_MOVE`, `CURATOR_ALLOW_DELETE`, `CURATOR_DEVMODE`, `CURATOR_CORS_ORIGINS`, `CURATOR_TRUSTED_HOSTS`,
