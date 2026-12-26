@@ -15,13 +15,15 @@ tags: [security, server, deploy]
 `${CURATOR_BIND:-127.0.0.1}`, so a fresh deployment exposes nothing beyond the host. It left the API itself
 unauthenticated: the write-guard gates writes on `Origin`, and a request with no `Origin` (curl, another service)
 passes it. Anyone who reaches the port can scan, upload into the source root, export, and delete from the mounted
-dataset (`POST /scan/{id}/delete`). That happens as soon as an operator sets `CURATOR_BIND=0.0.0.0` for a UI on
-another host, or when another container on the same Docker network reaches the service: the image binds `0.0.0.0`
-inside the container, whatever the published address.
+dataset (`POST /scan/{id}/delete`), as well as browse existing scans and images over `GET`. That happens as soon
+as an operator sets `CURATOR_BIND=0.0.0.0` for a UI on another host, or when another container on the same Docker
+network reaches the service: the image binds `0.0.0.0` inside the container, whatever the published address.
 
 argus-cortex 0.20.0 adds the suite's answer (cortex ADR-0012): `server.api_token`, one app-wide FastAPI dependency
 that holds every route that isn't a read to a bearer token, open without one only when the service says it binds
-loopback.
+loopback. This ADR adopts that method-based boundary to close unauthenticated writes and compute-triggering `POST`
+routes; dataset-reading `GET` routes remain bounded by network placement (loopback publishing, firewall, or an
+authenticating reverse proxy) rather than by this token.
 
 ## Decision drivers
 
@@ -42,8 +44,9 @@ loopback.
    `CURATOR_BIND=0.0.0.0`, or a neighbour container, is unauthenticated again (cortex ADR-0012 option 2).
 3. **Always require the token, loopback included.** Rejected as the default: a local `serve` would need setup
    (cortex ADR-0012 option 3).
-4. **Gate only the destructive routes (delete, upload, export).** Rejected: scans and `/faces` spend the GPU and
-   read the dataset for any caller, and a route added later would be open until someone named it.
+4. **Gate only the destructive routes (delete, upload, export).** Rejected: scans and `/faces` are still
+   unauthenticated `POST` routes that spend the GPU, run model inference on arbitrary inputs or dataset folders,
+   and persist new scan state, and a write route added later would stay open until someone named it.
 
 ## Decision
 
@@ -59,17 +62,23 @@ loopback.
 - No route is exempt: curator has no `/admin` route with a token of its own. `POST /scan/{id}/select` writes nothing
   but is a `POST`, so it takes the token; cortex's rule is by method, not by what a route does.
 - `/health` reports `api_token_required` (additive).
-- The name is `ARGUS_CURATOR_API_TOKEN` (cortex `peers.peer_token_env("curator")`), read through
-  `argus_cortex.settings` on every request, so one suite-file line reaches curator and every caller using
-  `peers.peer_token("curator")`.
-- Calls curator makes to a sibling carry that sibling's token through `peers.peer_auth_headers`: the lens caption
-  hand-off (`ARGUS_LENS_API_TOKEN`, then its old name `LENS_API_TOKEN`, the order lens reads them) and argus-puppet (`ARGUS_PUPPET_API_TOKEN`).
-- Checked by `tests/test_api_token.py` (INVARIANTS.md row).
+- The name is `ARGUS_CURATOR_API_TOKEN` (`declared.API_TOKEN.name`, matching cortex
+  `peers.peer_token_env("curator")`), read through `argus_cortex.settings` on every request. Unlike lens's
+  pre-existing `LENS_API_TOKEN`, curator had no API token before this ADR, so there is **no legacy alias**
+  (`CURATOR_API_TOKEN` is not read). `peers.peer_token("curator")` resolves `peers.peer_token_env("curator")`
+  (`ARGUS_CURATOR_API_TOKEN`) through `argus_cortex.settings` (environment, then suite file), so one suite-file
+  line reaches curator and every caller.
+- Calls curator makes directly to a sibling carry that sibling's token through `peers.peer_auth_headers`: the lens
+  caption hand-off (`ARGUS_LENS_API_TOKEN`, then its legacy name `LENS_API_TOKEN`, the order lens reads them) and
+  argus-puppet (`ARGUS_PUPPET_API_TOKEN`). Other remote detectors (argus-retina, SingGuard) go through cortex's
+  moderation clients, and argus-echo is a local unauthenticated STT peer.
+- Checked by `tests/test_api_token.py` (including pinning `declared.API_TOKEN` to `peers.peer_token_env("curator")`
+  with no legacy alias; INVARIANTS.md row).
 
 ## Consequences
 
 - Good: an unconfigured curator the network can reach no longer scans, uploads, exports or deletes for anyone.
-- Good: a route added later is covered without being named.
+- Good: a write route (any method other than `GET`, `HEAD`, or `OPTIONS`) added later is covered without being named.
 - Bad, **breaking for operators**: every Docker deployment needs `ARGUS_CURATOR_API_TOKEN`, even one published on
   `127.0.0.1`, or every write answers `503`.
 - Bad: every caller of a network-bound curator breaks until it sends the token: argus-studio (`/curate`),
@@ -77,8 +86,12 @@ loopback.
 - Bad: a loopback-bound curator behind a same-host reverse proxy or tunnel is open to the proxy's callers when no
   token is set. Set the token there (cortex ADR-0012 "Consequences").
 - Bad: the token is one shared secret per service, sent in clear over plain HTTP; a TLS proxy is the operator's.
-- Neutral: the write-guard still refuses a cross-site write with or without a token, and reads (thumbnails, images,
-  scans) stay open to whoever reaches the port, as ADR 0013 left them.
+- Bad (**accepted risk**): read routes (`GET /image`, `GET /thumb`, `GET /scan/{id}`, `GET /scans`, `GET /folders`)
+  stay unauthenticated to whoever reaches the port, as ADR 0013 and cortex ADR-0012 leave them. Under this threat
+  model, callers that can reach the port on a trusted LAN or Docker network may browse the mounted dataset;
+  deployments where that exposure is unacceptable must keep the port on loopback (ADR 0013) or front curator with
+  an authenticating reverse proxy.
+- Neutral: the write-guard still refuses a cross-site write with or without a token.
 
 ## When to revisit
 

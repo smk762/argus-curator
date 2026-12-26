@@ -45,18 +45,27 @@ def test_every_check_an_invariant_names_is_a_test_that_exists() -> None:
 
 @pytest.mark.skipif(shutil.which("make") is None or os.name == "nt", reason="needs make and a POSIX shell")
 def test_a_failed_smoke_run_leaves_nothing_in_the_temp_folder(tmp_path: Path) -> None:
-    repo, temp = tmp_path / "repo", tmp_path / "temp"
+    repo, temp, log = tmp_path / "repo", tmp_path / "temp", tmp_path / "uv.log"
     repo.mkdir()
     temp.mkdir()
     shutil.copy(REPO / "Makefile", repo)  # a copy: `build` cleans the folder it runs in
     uv = tmp_path / "uv"  # builds a wheel, then fails to install or import it
     uv.write_text(
-        '#!/bin/sh\ncase "$1" in\nbuild) mkdir -p dist && : > dist/x.whl ;;\nvenv) mkdir -p "$2" ;;\n*) exit 3 ;;\nesac\n',
+        "#!/bin/sh\n"
+        'printf "%s\\n" "$*" >> "$UV_LOG"\n'
+        'case "$1" in\n'
+        "build) mkdir -p dist && : > dist/x.whl ;;\n"
+        'venv) mkdir -p "$2" ;;\n'
+        "*) exit 3 ;;\n"
+        "esac\n",
         encoding="utf-8",
     )
     uv.chmod(0o755)
-    env = {**os.environ, "TMPDIR": str(temp)}
+    env = {**os.environ, "TMPDIR": str(temp), "UV_LOG": str(log)}
     done = subprocess.run(["make", "smoke", f"UV={uv}"], cwd=repo, env=env, capture_output=True, text=True, timeout=60)
     assert (repo / "dist" / "x.whl").exists(), done.stderr
     assert done.returncode != 0
+    calls = log.read_text(encoding="utf-8").splitlines()
+    assert any(c.startswith("run ") and "--isolated" in c and "dist/x.whl" in c for c in calls), calls
+    assert not any(c.startswith("venv ") for c in calls), calls
     assert list(temp.iterdir()) == []

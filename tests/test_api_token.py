@@ -13,10 +13,11 @@ from pathlib import Path
 import argus_cortex.net as cortex_net
 import httpx
 import pytest
+from argus_cortex import peers
 from argus_cortex.server import DEFAULT_BIND, READ_METHODS
 from structlog.testing import capture_logs
 
-from argus_curator import bodypose, export
+from argus_curator import bodypose, declared, export
 
 pytest.importorskip("fastapi")
 from fastapi.routing import APIRoute  # noqa: E402
@@ -144,6 +145,25 @@ def test_a_loopback_app_with_no_token_is_open(tmp_path: Path) -> None:
     with TestClient(_app(tmp_path, open_without_token=True)) as client:
         assert client.get("/health").json()["api_token_required"] is False
         assert client.post("/scan/no-such-id/cancel").status_code == 404
+
+
+def test_api_token_env_matches_cortex_peer_token_and_has_no_legacy_alias(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 0014: curator's accepted variable is cortex's peer_token_env('curator'), with no legacy alias."""
+    assert API_TOKEN_ENV == declared.API_TOKEN.name == peers.peer_token_env("curator") == "ARGUS_CURATOR_API_TOKEN"
+    assert declared.API_TOKEN.aliases == ()
+    monkeypatch.setenv("CURATOR_API_TOKEN", TOKEN)
+    assert peers.peer_token("curator") is None
+    with TestClient(_app(tmp_path)) as client:
+        assert client.post("/scan/no-such-id/cancel", headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 503
+    monkeypatch.setenv(API_TOKEN_ENV, TOKEN)
+    assert peers.peer_token("curator") == TOKEN
+    with TestClient(_app(tmp_path)) as client:
+        resp = client.post(
+            "/scan/no-such-id/cancel", headers={"Authorization": f"Bearer {peers.peer_token('curator')}"}
+        )
+        assert resp.status_code == 404
 
 
 # --- serve ------------------------------------------------------------------------
