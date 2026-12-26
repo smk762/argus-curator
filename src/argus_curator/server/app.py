@@ -509,22 +509,21 @@ _FACES_LEASE_WAIT_S = 30.0
 
 
 # Largest single uploaded file (POST /upload, a multipart POST /faces), in MiB.
-_MAX_UPLOAD_ENV = declared.MAX_UPLOAD_MB.name
-
-
 def _max_upload_bytes() -> int:
     """The per-file upload cap from ``ARGUS_CURATOR_MAX_UPLOAD_MB`` (default 50), in bytes.
 
-    A value that is not a positive number fails the start rather than falling back.
+    A value that is not a positive number fails the start rather than falling back,
+    naming the variable it was read from (the old name still works).
     """
+    name = (declared.MAX_UPLOAD_MB.source() or "").partition(":")[2] or declared.MAX_UPLOAD_MB.name
     try:
         mb = float(declared.MAX_UPLOAD_MB.get() or "")
     except ValueError:
         mb = 0.0
     if not mb > 0 or mb == float("inf"):
-        raise ValueError(f"{_MAX_UPLOAD_ENV} must be a positive number of MiB")
+        raise ValueError(f"{name} must be a positive number of MiB")
     if (limit := int(mb * 1024 * 1024)) < 1:
-        raise ValueError(f"{_MAX_UPLOAD_ENV} must come to at least one byte")
+        raise ValueError(f"{name} must come to at least one byte")
     return limit
 
 

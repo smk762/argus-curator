@@ -396,6 +396,8 @@ def fetch_pinned(url: str, dest: Path, expected_sha256: str, *, timeout: float =
     import urllib.request
     from urllib.parse import urlsplit
 
+    from argus_curator.export_io import process_umask
+
     if urlsplit(url).scheme not in ("http", "https"):
         raise ValueError(f"refusing to fetch non-http(s) URL scheme: {url!r}")
     if dest.is_file() and sha256(dest) == expected_sha256:
@@ -410,6 +412,7 @@ def fetch_pinned(url: str, dest: Path, expected_sha256: str, *, timeout: float =
         digest = sha256(tmp)
         if digest != expected_sha256:
             raise ModelUnavailable(f"download of {url} does not match the pinned sha256 (got {digest})")
+        tmp.chmod(0o666 & ~process_umask())  # mkstemp's 0600 would keep other users of a shared cache out
         tmp.replace(dest)
     except BaseException:
         tmp.unlink(missing_ok=True)

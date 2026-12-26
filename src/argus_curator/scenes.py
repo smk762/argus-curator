@@ -30,6 +30,7 @@ from PIL import Image
 
 from argus_curator import declared
 from argus_curator._places365_labels import CATEGORIES, OUTDOOR
+from argus_curator.export_io import process_umask
 from argus_curator.imagedata import ImageData, load
 from argus_curator.models import ImageResult, SceneConfig, SceneLabel, SceneTags
 from argus_curator.runtime import (
@@ -187,6 +188,7 @@ def fetch_weights(arch: str) -> Path:
             digest = sha256(tmp)
             if digest != expected:
                 raise ModelUnavailable(f"download of {url} does not match the pinned sha256 (got {digest})")
+            tmp.chmod(0o666 & ~process_umask())  # as runtime.fetch_pinned: mkstemp's 0600 keeps other users out
             tmp.replace(dest)
         except BaseException:
             tmp.unlink(missing_ok=True)

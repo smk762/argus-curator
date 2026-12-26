@@ -122,7 +122,8 @@ PORT = Setting("CURATOR_PORT", "Host port the API is published on.", default="81
 BIND = Setting(
     "CURATOR_BIND",
     "Host address the port is published on. Loopback by default, since the API writes to and deletes from the\n"
-    "dataset; 0.0.0.0 publishes it on the LAN for a UI or peer on another host.",
+    "dataset; 0.0.0.0 publishes it on the LAN for a UI or peer on another host. Reads need no token: anyone who can\n"
+    "reach the port can then list the scans and view the images.",
     default="127.0.0.1",
     section=_DOCKER,
 )
@@ -163,13 +164,7 @@ LENS_API_TOKEN = Setting(
     "ARGUS_LENS_API_TOKEN",
     "Lens's service token, sent with the hand-off. The suite-wide name: one suite-file line configures lens and its\n"
     "callers.",
-    secret=True,
-    section=_HANDOFF,
-)
-# Not an alias of the one above: curator has always read this one first (export.py).
-LENS_LEGACY_API_TOKEN = Setting(
-    "LENS_API_TOKEN",
-    "Lens's older name for the same token. When set, it is sent instead of the one above.",
+    aliases=("LENS_API_TOKEN",),  # lens's first name for it, read in the order lens reads them (lens ADR-0020)
     secret=True,
     section=_HANDOFF,
 )

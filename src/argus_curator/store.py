@@ -28,7 +28,7 @@ logger = structlog.get_logger()
 
 def default_cache_dir() -> Path:
     if configured := declared.CACHE_DIR.get():
-        return Path(configured)
+        return Path(configured).expanduser()  # .env and the suite file are not read by a shell
     return Path(os.path.expanduser("~/.cache/argus_curator/scans"))
 
 

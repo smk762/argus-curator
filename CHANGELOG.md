@@ -19,9 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Python 3.12, a symlink loop at an under-18 exposed file no longer makes `/image` and `/thumb` refuse every file.
 - Deleting a cached scan (`DELETE /scan/{id}`, `POST /scans/purge`) while an image delete or a move export was
   updating it could bring the scan back, or leave its embeddings held in memory. The two now wait for each other.
+- A downloaded model file (Silero, DNSMOS, the speaker model, Places365 weights) gets normal permissions instead of
+  `0600`, so another user sharing the cache can read it.
+- `~` in the scan cache variable is expanded, wherever it is set. A `.env` or suite-file value used to make a folder
+  named `~`.
+- A bad upload cap stops the start naming the variable that was set, the old name included.
 
 ### Changed
 
+- With both `ARGUS_LENS_API_TOKEN` and its old name `LENS_API_TOKEN` set, the caption hand-off now sends the first, as
+  lens itself reads them. It used to send the old one, which lens then refused with `401` when the two differed.
 - Curator's variables are all `ARGUS_CURATOR_*` now, declared in `argus_curator.declared`, and `.env.example` is
   generated from them (smk762/argus-cortex#409). **The old names still work** and log a deprecation warning once:
   `CURATOR_ALLOW_MOVE`, `CURATOR_ALLOW_DELETE`, `CURATOR_DEVMODE`, `CURATOR_CORS_ORIGINS`, `CURATOR_TRUSTED_HOSTS`,

@@ -66,7 +66,7 @@ def test_the_caption_allow_list_reads_its_old_name(monkeypatch: pytest.MonkeyPat
 
 def test_the_upload_cap_reads_its_old_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CURATOR_MAX_UPLOAD_MB", "lots")
-    with pytest.raises(ValueError, match="MAX_UPLOAD_MB must be a positive number"):
+    with pytest.raises(ValueError, match="^CURATOR_MAX_UPLOAD_MB must be a positive number"):
         create_app(cache_dir=str(tmp_path / "cache"))
 
 
@@ -84,6 +84,13 @@ def test_the_roots_and_the_cache_read_their_old_names(tmp_path: Path, monkeypatc
     monkeypatch.delenv("ARGUS_CURATOR_CACHE_DIR")
     monkeypatch.setenv("CURATOR_CACHE_DIR", str(old))
     assert default_cache_dir() == old
+
+
+def test_a_cache_dir_under_home_is_expanded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # Windows
+    monkeypatch.setenv("ARGUS_CURATOR_CACHE_DIR", "~/scans")
+    assert default_cache_dir() == tmp_path / "scans"
 
 
 def test_the_under_18_rule_is_read_from_the_suite_file_and_still_refuses_a_typo(
