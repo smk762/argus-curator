@@ -37,6 +37,7 @@ import ipaddress
 import json
 import os
 import queue
+import re
 import socket
 import threading
 import uuid
@@ -87,9 +88,6 @@ from argus_curator.consent import ConsentRefused
 from argus_curator.embeddings import embeddings_available
 from argus_curator.faces import faces_available
 from argus_curator.garments import garments_available
-
-# cortex 0.23 parses these itself: use its HostGuard and drop this once the pin allows it.
-from argus_curator.guard_judge import INET_ATON_FORM
 from argus_curator.models import (
     MANIFEST_VERSION,
     SPEECH_MANIFEST_VERSION,
@@ -618,6 +616,11 @@ def _request_hostname(hostport: str) -> str | None:
     return name.lower().rstrip(".") if name else None
 
 
+# Dotted numeric forms libc's inet_aton accepts (127.1, 0x7f.0.0.1) and ipaddress.ip_address does not.
+# cortex's HostGuard parses these itself: use it and drop this.
+_INET_ATON_FORM = re.compile(r"^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$", re.IGNORECASE)
+
+
 def _host_rebind_proof(host: str) -> bool:
     """True when *host* cannot be a DNS name an attacker rebound onto this server.
 
@@ -631,7 +634,7 @@ def _host_rebind_proof(host: str) -> bool:
         return True
     except ValueError:
         pass
-    if INET_ATON_FORM.fullmatch(host) is None:
+    if _INET_ATON_FORM.fullmatch(host) is None:
         return False
     try:
         socket.inet_aton(host)
