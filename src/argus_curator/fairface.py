@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from argus_curator import declared
 from argus_curator.runtime import (
     IMAGENET_MEAN,
     IMAGENET_STD,
@@ -32,7 +33,7 @@ from argus_curator.runtime import (
     softmax,
 )
 
-MODEL_ENV = "ARGUS_CURATOR_FAIRFACE_MODEL"
+MODEL_ENV = declared.FAIRFACE_MODEL.name
 DEFAULT_MODEL_NAME = "fairface_res34_race7.onnx"
 
 INPUT_SIZE = 224
@@ -57,7 +58,7 @@ _TEMPLATE = (_DLIB_KPS + _PADDING) / (1.0 + 2.0 * _PADDING) * INPUT_SIZE
 
 def model_path() -> Path:
     """Where the converted FairFace ONNX model is read from."""
-    return configured_path(MODEL_ENV, DEFAULT_MODEL_NAME)
+    return configured_path(declared.FAIRFACE_MODEL, DEFAULT_MODEL_NAME)
 
 
 def get_session(providers: list[str]):

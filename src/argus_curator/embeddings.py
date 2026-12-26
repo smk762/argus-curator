@@ -31,6 +31,7 @@ import structlog
 from argus_cortex.embeddings import EmbeddingSpace, embedding_space
 from PIL import Image
 
+from argus_curator import declared
 from argus_curator.imagedata import ImageData, load
 from argus_curator.models import EmbeddingConfig, ImageResult, LikenessSource
 from argus_curator.runtime import (
@@ -96,7 +97,7 @@ IMAGE_TOWERS: dict[str, ImageTower] = {
 # openai-clip-vit-l-14, the space PD12M publishes). Change it here only, never per call.
 EMBEDDING_SPACE = "datacomp-xl-vit-l-14"
 
-MODEL_ENV = "ARGUS_CURATOR_EMBEDDINGS_MODEL"
+MODEL_ENV = declared.EMBEDDINGS_MODEL.name
 
 # Images per forward pass. Every pass has this shape (a short last batch is
 # padded), so the capped CUDA arena reuses the same blocks each time (#189).
@@ -117,7 +118,7 @@ def space() -> ImageTower:
 
 def model_path() -> Path:
     """Where the converted image-tower ONNX model is read from."""
-    return configured_path(MODEL_ENV, space().onnx_name)
+    return configured_path(declared.EMBEDDINGS_MODEL, space().onnx_name)
 
 
 def embeddings_available() -> bool:

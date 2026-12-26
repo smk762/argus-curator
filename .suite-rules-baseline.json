@@ -37,30 +37,6 @@
  ],
  "entries": [
   {
-   "rule": "agent-instruction-owners",
-   "path": ".cursor/rules/agent-coding-packs.mdc",
-   "text": "---",
-   "count": 1
-  },
-  {
-   "rule": "agent-instruction-owners",
-   "path": "AGENTS.md",
-   "text": "<!-- ai-audit:agent-packs:start -->",
-   "count": 1
-  },
-  {
-   "rule": "cortex-fs-copy",
-   "path": "src/argus_curator/speech_corpus.py",
-   "text": "def _inside(root: Path, path: Path) -> Path | None:",
-   "count": 1
-  },
-  {
-   "rule": "cortex-util-copy",
-   "path": "src/argus_curator/export_io.py",
-   "text": "def write_text_atomically(path: Path, text: str, *, newline: str | None = None) -> None:",
-   "count": 1
-  },
-  {
    "rule": "dockerfile-user-copy",
    "path": "tests/test_container.py",
    "text": "assert re.search(r\"useradd --uid 1000 --gid 1000 .*--home-dir /home/curator\", text)",
@@ -76,12 +52,6 @@
    "rule": "entrypoints-on-top",
    "path": "src/argus_curator/cli.py",
    "text": "\"\"\"argus-curator CLI \u2014 ``serve`` and ``scan`` (renamed curate_by_rating.py).\"\"\"",
-   "count": 1
-  },
-  {
-   "rule": "inter-path-join",
-   "path": "src/argus_curator/blizzard.py",
-   "text": "path = folder / (name if n == 1 else f\"{stem}_{n}{suffix}\")",
    "count": 1
   },
   {

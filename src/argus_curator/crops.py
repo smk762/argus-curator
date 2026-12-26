@@ -133,7 +133,12 @@ def crop_bytes(data: bytes, box: CropBox) -> bytes:
         src.load()
     except Exception as exc:
         raise CropError(f"failed (cannot open: {exc})") from exc
-    cropped = crop_image(src, box)
+    try:
+        cropped = crop_image(src, box)
+    except CropError:
+        raise
+    except Exception as exc:  # exif_transpose raises what a malformed EXIF block leads it to
+        raise CropError(f"failed (cannot orient: {exc})") from exc
     try:
         return _encode(src, cropped, data)
     except Exception as exc:
@@ -276,7 +281,9 @@ def apply(
 
 def write_cropped(src: Path, dst: Path, box: CropBox) -> None:
     """Write *src* cut to *box* at *dst*. The source is only read: *dst* being *src* raises, as a copy would."""
-    if dst.exists() and not dst.is_symlink() and dst.samefile(src):
+    from argus_curator.export_io import _same_entry
+
+    if (dst.is_symlink() and _same_entry(src, dst)) or (dst.exists() and not dst.is_symlink() and dst.samefile(src)):
         raise shutil.SameFileError(f"{src} and {dst} are the same file")
     data = crop_bytes(src.read_bytes(), box)
     dst.parent.mkdir(parents=True, exist_ok=True)

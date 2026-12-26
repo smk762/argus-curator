@@ -37,6 +37,7 @@ from pathlib import Path
 
 import numpy as np
 
+from argus_curator import declared
 from argus_curator.dnsmos import resample
 from argus_curator.models import ClipResult
 from argus_curator.runtime import (
@@ -47,9 +48,10 @@ from argus_curator.runtime import (
     onnxruntime_available,
     providers,
     sha256,
+    softmax,
 )
 
-MODEL_ENV = "ARGUS_CURATOR_LID_MODEL"
+MODEL_ENV = declared.LID_MODEL.name
 DEFAULT_MODEL_NAME = "voxlingua107_ecapa_lid.onnx"
 HF_REPO = "speechbrain/lang-id-voxlingua107-ecapa"
 HF_REVISION = "0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9"
@@ -208,7 +210,7 @@ _verified_lock = threading.Lock()
 
 def model_path() -> Path:
     """Where the converted language-ID ONNX model is read from."""
-    return configured_path(MODEL_ENV, DEFAULT_MODEL_NAME)
+    return configured_path(declared.LID_MODEL, DEFAULT_MODEL_NAME)
 
 
 def record_path(path: Path) -> Path:
@@ -349,8 +351,7 @@ def predict(session, batch: np.ndarray) -> np.ndarray:
     out = out.reshape(len(batch), -1)
     if out.shape[1] != N_LANGUAGES:
         raise ValueError(f"the language-ID model gave {out.shape[1]} classes, not {N_LANGUAGES}")
-    probs = np.exp(out - out.max(axis=1, keepdims=True))
-    probs /= probs.sum(axis=1, keepdims=True)
+    probs = softmax(out)
     return probs.mean(axis=0)
 
 

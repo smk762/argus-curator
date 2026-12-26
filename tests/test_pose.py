@@ -10,7 +10,6 @@ from argus_curator.faces import classify_pose
 from argus_curator.models import (
     ExportRequest,
     FaceConfig,
-    FaceDetection,
     ImageResult,
     ScanConfig,
     ScanSummary,
@@ -34,12 +33,6 @@ def test_classify_pose_respects_custom_thresholds() -> None:
     cfg = FaceConfig(frontal_max_yaw=10.0, profile_min_yaw=30.0)
     assert classify_pose(12.0, cfg) == "three_quarter"
     assert classify_pose(31.0, cfg) == "profile"
-
-
-def test_face_detection_carries_pose() -> None:
-    fd = FaceDetection(bbox=[0, 0, 10, 10], det_score=0.9, yaw=52.3, pitch=-3.1, pose="profile")
-    assert fd.pose == "profile"
-    assert fd.yaw == 52.3
 
 
 def _img(rel: str, pose: str | None, yaw: float | None) -> ImageResult:

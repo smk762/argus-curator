@@ -23,7 +23,7 @@ from argus_cortex.moderation import rule_letter
 from argus_cortex.provenance import Provenance
 from argus_cortex.xmp import XmpData, XmpError, XmpRegion, XmpRegions, read_xmp, sidecar_path, write_xmp
 
-from argus_curator import crops
+from argus_curator import crops, declared
 from argus_curator.consent import ConsentHold, ConsentRefused, FaceSourceGate, face_source_gate
 from argus_curator.export_io import (
     MANIFEST_NAME,
@@ -57,7 +57,7 @@ from argus_curator.selection import (
 logger = structlog.get_logger()
 
 # Internal hosts the export's caption_url hand-off may reach (see caption_allowed_hosts).
-CAPTION_HOSTS_ENV = "CURATOR_CAPTION_ALLOWED_HOSTS"
+CAPTION_HOSTS_ENV = declared.CAPTION_ALLOWED_HOSTS.name
 
 # The XMP namings, the one to merge into first (see _source_sidecar).
 _XMP_NAMES: tuple[Callable[[Path], Path], ...] = (
@@ -577,13 +577,13 @@ def write_source_sidecars(results: list[ImageResult], face_names: dict[str, str]
 
 
 def caption_allowed_hosts() -> list[str]:
-    """``CURATOR_CAPTION_ALLOWED_HOSTS``: the only hosts a ``caption_url`` may name.
+    """``ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS``: the only hosts a ``caption_url`` may name.
 
     Comma-separated ``host`` or ``host:port`` entries (a lens such as
     ``lens:8100``). Empty by default, which turns the hand-off off. Read on every
     call, so a test or a restart picks up a change.
     """
-    return [v.strip() for v in os.environ.get(CAPTION_HOSTS_ENV, "").split(",") if v.strip()]
+    return declared.csv(declared.CAPTION_ALLOWED_HOSTS)
 
 
 def caption_host(caption_url: str) -> str:
@@ -597,7 +597,7 @@ def caption_host(caption_url: str) -> str:
 def caption_url_problem(caption_url: str) -> str | None:
     """Why *caption_url* may not be sent the manifest, or ``None`` when its host is configured.
 
-    Only a host listed in ``CURATOR_CAPTION_ALLOWED_HOSTS`` is reached, public
+    Only a host listed in ``ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS`` is reached, public
     or not: a ``host`` entry allows any port, a ``host:port`` entry that port.
     Never names the URL, which may carry credentials.
     """
@@ -626,14 +626,10 @@ def caption_url_problem(caption_url: str) -> str | None:
     return f"{host}:{port} is not listed in {CAPTION_HOSTS_ENV}"
 
 
-# Lens's own name for its token before the suite-wide ARGUS_LENS_API_TOKEN (lens ADR-0020); read first.
-LENS_LEGACY_TOKEN_ENV = "LENS_API_TOKEN"
-
-
 def _post_manifest_to_lens(manifest_path: Path, caption_url: str) -> bool:
     """Optionally POST the manifest to argus-lens for a one-click curate->caption run.
 
-    Only a host listed in ``CURATOR_CAPTION_ALLOWED_HOSTS`` is sent it
+    Only a host listed in ``ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS`` is sent it
     (:func:`caption_url_problem`), public or not. It goes through
     :func:`argus_cortex.net.fetch`, which pins the resolved address and never
     re-sends the POST to a redirect. Any refusal or failure is logged (host
@@ -643,16 +639,13 @@ def _post_manifest_to_lens(manifest_path: Path, caption_url: str) -> bool:
     if (problem := caption_url_problem(caption_url)) is not None:
         logger.warning("caption_handoff_failed", host=host, error=problem)
         return False
+    from argus_cortex.net import fetch
+    from argus_cortex.peers import peer_auth_headers
+
     try:
         import httpx
     except Exception:
         logger.warning("caption_handoff_skipped", reason="httpx not installed")
-        return False
-    try:
-        from argus_cortex.net import fetch
-        from argus_cortex.peers import peer_auth_headers
-    except Exception:
-        logger.warning("caption_handoff_skipped", reason="argus-cortex>=0.8 (argus_cortex.net) not installed")
         return False
     try:
         # httpx encodes the multipart body; fetch sends it.
@@ -661,9 +654,10 @@ def _post_manifest_to_lens(manifest_path: Path, caption_url: str) -> bool:
             "http://encode.invalid/",
             files={"manifest": (MANIFEST_NAME, manifest_path.read_bytes(), "application/x-ndjson")},
         )
-        # Lens's service token (ARGUS_LENS_API_TOKEN, or lens's older LENS_API_TOKEN): lens refuses a POST
-        # without it off loopback. Kept back over plain http to a host not in ARGUS_PLAIN_HTTP_KEY_HOSTS.
-        auth = peer_auth_headers("lens", caption_url, LENS_LEGACY_TOKEN_ENV)
+        # Lens refuses a POST without its token. The variable is the one lens itself would read, so the two
+        # agree when both names are set. Kept back over plain http to a host not in ARGUS_PLAIN_HTTP_KEY_HOSTS.
+        token_env = [declared.LENS_API_TOKEN.source().partition(":")[2]] if declared.LENS_API_TOKEN.get() else []
+        auth = peer_auth_headers("lens", caption_url, *token_env)
         reply = fetch(
             caption_url,
             method="POST",
@@ -684,7 +678,7 @@ def _post_manifest_to_lens(manifest_path: Path, caption_url: str) -> bool:
 
 def _lens_refusal(host: str, status: int, sent_token: bool) -> str:
     """Why lens refused the hand-off, naming the token when its status says so (lens ADR-0020); never the token."""
-    names = f"{LENS_LEGACY_TOKEN_ENV} or ARGUS_LENS_API_TOKEN"
+    names = declared.LENS_API_TOKEN.name
     if status == 401 and sent_token:
         return f"{host} answered 401: lens refused the token sent ({names} does not match lens's)"
     if status == 401:
@@ -693,7 +687,7 @@ def _lens_refusal(host: str, status: int, sent_token: bool) -> str:
             "ARGUS_PLAIN_HTTP_KEY_HOSTS)"
         )
     if status == 503:
-        return f"{host} answered 503: lens is busy, or has no LENS_API_TOKEN of its own and refuses every write"
+        return f"{host} answered 503: lens is busy, or has no {declared.LENS_API_TOKEN.name} of its own and refuses every write"
     return f"{host} answered {status}"
 
 

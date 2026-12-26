@@ -23,13 +23,10 @@ from dataclasses import dataclass
 import numpy as np
 
 from argus_curator.models import FACE_AGES, FACE_GENDERS, FACE_RACES, FaceAge, FaceAttributes, FaceReadings
-from argus_curator.runtime import ModelUnavailable, onnxruntime_available
+from argus_curator.runtime import onnxruntime_available
 
 # Lower bound (years) of each FairFace bracket, in FACE_AGES order.
 _BRACKET_FLOORS = (0, 3, 10, 20, 30, 40, 50, 60, 70)
-
-# Kept as the name callers catch; the runtime raises the shared type.
-AttributesUnavailable = ModelUnavailable
 
 
 def fairface_available() -> bool:
@@ -63,7 +60,7 @@ class RawAttributes:
     mivolo_body: bool = False  # the age was read with a body crop
 
     def empty(self) -> bool:
-        return self.fairface is None and self.mivolo_gender is None
+        return self.fairface is None and self.mivolo_gender is None and self.mivolo_age is None
 
 
 def _rounded(probs: np.ndarray | None) -> list[float] | None:
@@ -76,9 +73,8 @@ def _rounded(probs: np.ndarray | None) -> list[float] | None:
 
 def to_readings(raw: RawAttributes) -> FaceReadings:
     """What a scan keeps of *raw*: all that :func:`pool` reads."""
-    return FaceReadings(
-        fairface=_rounded(raw.fairface), mivolo_gender=_rounded(raw.mivolo_gender), mivolo_age=raw.mivolo_age
-    )
+    age = raw.mivolo_age if raw.mivolo_age is not None and np.isfinite(raw.mivolo_age) else None
+    return FaceReadings(fairface=_rounded(raw.fairface), mivolo_gender=_rounded(raw.mivolo_gender), mivolo_age=age)
 
 
 def from_readings(readings: FaceReadings) -> RawAttributes:
@@ -104,7 +100,7 @@ def to_attributes(raw: RawAttributes) -> FaceAttributes | None:
         gi = int(raw.mivolo_gender.argmax())
         out.gender, out.gender_conf = FACE_GENDERS[gi], round(float(raw.mivolo_gender[gi]), 4)
         out.gender_source = "mivolo"
-    if raw.mivolo_age is not None:
+    if raw.mivolo_age is not None and np.isfinite(raw.mivolo_age):
         out.age_years = round(raw.mivolo_age, 1)
         # A regression has no probability; the bracket is derived, not scored.
         out.age, out.age_conf, out.age_source = age_bracket(raw.mivolo_age), None, "mivolo"

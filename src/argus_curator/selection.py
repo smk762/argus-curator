@@ -11,7 +11,6 @@ disagree on what is kept, in what order, or in which part of a split.
 
 from __future__ import annotations
 
-import os
 import re
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping
@@ -23,6 +22,7 @@ import numpy as np
 from argus_cortex.moderation import DEFAULT_EXPOSED_LABELS, rule_matches
 from argus_cortex.moderation.nudenet import MIN_REPORTED_SCORE
 
+from argus_curator import declared
 from argus_curator.garments import outfit, outfit_similarity
 from argus_curator.models import (
     ExportRequest,
@@ -52,7 +52,7 @@ MINOR_AGE_YEARS = 18.0
 # default and argus-darkroom's rule: a young age anywhere in the frame plus any
 # exposure. "overlap": curator's older rule, which also places the exposure on a
 # young person's box. Operator configuration only, never a request field.
-MINOR_EXPOSED_ENV = "ARGUS_CURATOR_MINOR_EXPOSED"
+MINOR_EXPOSED_ENV = declared.MINOR_EXPOSED.name
 MinorExposedMode = Literal["frame", "overlap"]
 MINOR_EXPOSED_MODES: tuple[str, ...] = get_args(MinorExposedMode)
 DEFAULT_MINOR_EXPOSED: MinorExposedMode = "frame"
@@ -77,7 +77,7 @@ def check_minor_exposed_mode(value: str) -> MinorExposedMode:
 
 def minor_exposed_mode() -> MinorExposedMode:
     """The configured under-18 rule: ``ARGUS_CURATOR_MINOR_EXPOSED``, ``frame`` when unset or blank."""
-    raw = os.environ.get(MINOR_EXPOSED_ENV, "").strip()
+    raw = declared.MINOR_EXPOSED.get()
     return check_minor_exposed_mode(raw) if raw else DEFAULT_MINOR_EXPOSED
 
 
@@ -204,10 +204,10 @@ def select_diverse(
         # Each candidate's largest cosine to anything selected so far, updated per pick.
         nearest = np.full(len(candidates), -1.0, dtype=np.float32)
     remaining = list(range(len(candidates)))
+    tie_key = rank_key(rank)
+    order = [tie_key(r) for r in candidates]
 
     for _ in range(n):
-        if not remaining:
-            break
         best_idx, best_val = None, -1.0
         for i in remaining:
             score_norm = quality[i]
@@ -231,7 +231,7 @@ def select_diverse(
                 terms.append(min(1.0, max(0.0, 1.0 - float(nearest[i]))) if has_vec[i] else 0.0)
             div_norm = sum(terms) / len(terms)
             val = score_norm * (1.0 - diversity_weight) + div_norm * diversity_weight
-            if val > best_val:
+            if val > best_val or (val == best_val and best_idx is not None and order[i] < order[best_idx]):
                 best_val, best_idx = val, i
         if best_idx is None:
             break
@@ -867,7 +867,7 @@ def decide_selection(
         referenced = any(f.reference_distance is not None for r in results for f in r.faces)
         if fs_cluster is None and not referenced:
             counts = Counter(r.primary_face_cluster for r in results if r.passed and r.primary_face_cluster)
-            fs_cluster = counts.most_common(1)[0][0] if counts else None
+            fs_cluster = min(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0] if counts else None
 
     eligible: list[ImageResult] = []
     for r in results:

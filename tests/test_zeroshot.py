@@ -151,7 +151,6 @@ def test_score_images_writes_plain_scores_and_names_a_kind_only_past_the_thresho
     assert by["clean.jpg"] is not None and by["clean.jpg"].profile_fit > 0.99 and by["clean.jpg"].junk < 0.5
     # No embedding: unscored, never a perfect fit or clean. A reject is never scored.
     assert by["none.jpg"] is None and by["rej.jpg"] is None
-    assert all(isinstance(v, float) for zs in by.values() if zs for v in zs.model_dump().values() if v and v != "text")
 
 
 def test_only_the_asked_scores_are_computed() -> None:

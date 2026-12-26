@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -400,15 +401,60 @@ def test_a_pseudonymised_sidecar_never_writes_through_a_planted_temp_link(
     target.parent.mkdir()
     # The old temp name was predictable; a link there must not receive the sidecar.
     (target.parent / f".{target.name}.tmp").symlink_to(victim)
-    monkeypatch.setattr("argus_curator.export_io.secrets.token_hex", lambda _n: "ab" * 8)
-    planted = target.parent / f".{target.name}.{'ab' * 8}.tmp"
+    # Nor may one at the random name the writer tries first: it has to take another name.
+    names = iter(["planted", "fresh"])
+    monkeypatch.setattr("tempfile._get_candidate_names", lambda: names)
+    planted = target.parent / f".{target.name}.planted.tmp"
     planted.symlink_to(victim)
 
-    with pytest.raises(FileExistsError):
-        _write_pseudonymised_sidecar(side, target, None)
+    _write_pseudonymised_sidecar(side, target, None)
 
+    assert next(names, None) is None, "the planted name was never tried"
     assert victim.read_text() == "keep me"
-    assert not target.exists()
+    assert planted.is_symlink() and not target.is_symlink()
+    assert json.loads(target.read_text()) == {"producer": "argus-mask"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+def test_an_exported_text_file_gets_the_permissions_a_plain_create_would(tmp_path: Path) -> None:
+    from argus_curator.export_io import write_text_atomically
+
+    plain, written = tmp_path / "plain", tmp_path / "written"
+    plain.touch()
+    write_text_atomically(written, "x")
+    assert written.stat().st_mode == plain.stat().st_mode
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+def test_an_export_without_proc_never_changes_the_process_umask(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The umask is process-wide: set for a moment, it applies to files other threads create."""
+    from argus_curator.export_io import write_text_atomically
+
+    real_read, real_umask = Path.read_text, os.umask
+    changed: list[int] = []
+
+    def no_proc(self: Path, *args: object, **kwargs: object) -> str:
+        if self.parts[:2] == ("/", "proc"):
+            raise FileNotFoundError(str(self))
+        return real_read(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    def spy(mask: int) -> int:
+        changed.append(mask)
+        return real_umask(mask)
+
+    written = tmp_path / "written"
+    before = real_umask(0o027)
+    try:
+        with monkeypatch.context() as patched:
+            patched.setattr(Path, "read_text", no_proc)
+            patched.setattr(os, "umask", spy)
+            write_text_atomically(written, "x")
+    finally:
+        real_umask(before)
+    assert changed == []
+    assert written.stat().st_mode & 0o777 == 0o640
 
 
 def test_a_carried_sidecar_the_hold_does_not_cover_is_not_carried(tmp_path: Path) -> None:

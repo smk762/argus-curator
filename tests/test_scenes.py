@@ -6,7 +6,9 @@ The model session is a stand-in, so none of this needs onnxruntime or torch.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
+import os
 from pathlib import Path
 
 import numpy as np
@@ -143,15 +145,8 @@ def test_tag_images_disabled_is_a_no_op(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_fetch_weights_refuses_a_bad_download(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    class _Resp(io.BytesIO):
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc) -> None:
-            self.close()
-
     monkeypatch.setattr(scenes, "MODEL_DIR", tmp_path)
-    monkeypatch.setattr(scenes.urllib.request, "urlopen", lambda url, timeout: _Resp(b"tampered"))
+    monkeypatch.setattr(scenes.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(b"tampered"))
     with pytest.raises(runtime.ModelUnavailable, match="does not match the pinned sha256"):
         scenes.fetch_weights("resnet18")
     assert not any(tmp_path.rglob("*.pth.tar*"))  # nothing unverified left behind
@@ -179,9 +174,32 @@ def test_fetch_weights_leaves_nothing_when_the_transfer_breaks(monkeypatch: pyte
     assert not [p for p in tmp_path.rglob("*") if p.is_file()]
 
 
-def test_two_fetches_at_once_do_not_share_a_temp_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    import hashlib
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+@pytest.mark.parametrize("fetch", ["scenes", "pinned"])
+def test_a_fetched_model_gets_the_permissions_a_plain_create_would(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fetch: str
+) -> None:
+    """A model cache can be shared: another user's service has to be able to read it."""
+    payload = b"weights"
+    digest = hashlib.sha256(payload).hexdigest()
+    url, _ = scenes.WEIGHTS["resnet18"]
+    monkeypatch.setitem(scenes.WEIGHTS, "resnet18", (url, digest))
+    monkeypatch.setattr(scenes, "MODEL_DIR", tmp_path)
+    monkeypatch.setattr(scenes.urllib.request, "urlopen", lambda url, timeout: _Body(payload))
+    plain = tmp_path / "plain"
+    before = os.umask(0o027)
+    try:
+        plain.touch()
+        if fetch == "scenes":
+            dest = scenes.fetch_weights("resnet18")
+        else:
+            dest = runtime.fetch_pinned(url, tmp_path / "model.onnx", digest)
+    finally:
+        os.umask(before)
+    assert dest.stat().st_mode == plain.stat().st_mode
 
+
+def test_two_fetches_at_once_do_not_share_a_temp_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     payload = b"weights" * 1000
     url, _ = scenes.WEIGHTS["resnet18"]
     monkeypatch.setitem(scenes.WEIGHTS, "resnet18", (url, hashlib.sha256(payload).hexdigest()))

@@ -25,11 +25,13 @@ different sub-folders both take the row. ``blizzard.tsv`` maps them by path.
 from __future__ import annotations
 
 import csv
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
 import structlog
+from argus_cortex.fs import is_within
 
 from argus_curator.blizzard import METADATA_FILE as BLIZZARD_FILE
 from argus_curator.models import TranscriptLayout, TranscriptSource
@@ -44,6 +46,16 @@ COMMON_VOICE_FILES = ("validated.tsv", "train.tsv", "dev.tsv", "test.tsv")
 # Common Voice age buckets that are, or may be, under 18. "teens" spans 13-19,
 # so it is treated as under 18 as a whole: unknown is never read as adult.
 UNDER_18_AGE_LABELS = frozenset({"teens", "teen", "child", "children", "kid", "kids"})
+# The only labels, besides a number of years, read as adult: Common Voice's
+# decades ("fourties" is its spelling) and NURC's informant groups, all 25 and
+# over, one or two to a recording ("II", "I-II", "I e II").
+ADULT_AGE_LABELS = frozenset(
+    {"twenties", "thirties", "fourties", "forties", "fifties", "sixties", "seventies", "eighties", "nineties"}
+)
+_NURC_AGE_GROUPS = re.compile(r"i{1,3}(?:(?:-| e )i{1,3})?")
+# Strict decimal age so float() cannot read PEP 515 underscores (e.g. "2_5")
+# or scientific notation as adult ages.
+_NUMERIC_AGE = re.compile(r"\d+(?:\.\d+)?")
 
 
 @dataclass(frozen=True)
@@ -62,28 +74,33 @@ class Transcript:
 def under_18_label(age: str | None) -> bool:
     """True when a corpus age label marks the speaker as (possibly) under 18.
 
-    A number below 18 counts too. An absent label is not a reading of age, so it is False.
+    A label that is present but not recognised as an adult's counts: unknown is
+    never read as adult. An absent label is not a reading of age, so it is False.
     """
     if age is None:
         return False
     label = age.strip().lower()
+    if not label:
+        return False
     if label in UNDER_18_AGE_LABELS:
         return True
-    try:
-        return float(label) < 18
-    except ValueError:
+    if label in ADULT_AGE_LABELS or _NURC_AGE_GROUPS.fullmatch(label):
         return False
+    if not _NUMERIC_AGE.fullmatch(label):
+        return True
+    years = float(label)
+    return not 18 <= years <= 120  # a birth year or a 999 placeholder is not an age
 
 
-def _inside(root: Path, path: Path) -> Path | None:
+def _regular_file_within(root: Path, path: Path) -> Path | None:
     """*path* resolved, when it is a regular file inside *root*; else None."""
+    if not is_within(root, path):
+        return None
     try:
         resolved = path.resolve()
     except (OSError, RuntimeError):
         return None
-    if not resolved.is_relative_to(root.resolve()) or not resolved.is_file():
-        return None
-    return resolved
+    return resolved if resolved.is_file() else None
 
 
 def _clean(text: str | None) -> str | None:
@@ -94,7 +111,7 @@ def _clean(text: str | None) -> str | None:
 
 
 def _sidecar(root: Path, rel: str) -> Transcript | None:
-    path = _inside(root, (root / rel).with_suffix(".txt"))
+    path = _regular_file_within(root, (root / rel).with_suffix(".txt"))
     if path is None:
         return None
     try:
@@ -116,7 +133,7 @@ def _text_lines(path: Path) -> Iterator[str]:
 
 
 def _ljspeech(root: Path, stems: set[str]) -> dict[str, Transcript]:
-    path = _inside(root, root / LJSPEECH_FILE)
+    path = _regular_file_within(root, root / LJSPEECH_FILE)
     if path is None:
         return {}
     found: dict[str, Transcript] = {}
@@ -142,7 +159,7 @@ def _rows(path: Path) -> Iterator[dict[str, str]]:
 def _common_voice(root: Path, stems: set[str]) -> dict[str, Transcript]:
     found: dict[str, Transcript] = {}
     for name in COMMON_VOICE_FILES:
-        path = _inside(root, root / name)
+        path = _regular_file_within(root, root / name)
         if path is None:
             continue
         try:
@@ -168,7 +185,7 @@ def _common_voice(root: Path, stems: set[str]) -> dict[str, Transcript]:
 
 
 def _blizzard(root: Path, rels: set[str]) -> dict[str, Transcript]:
-    path = _inside(root, root / BLIZZARD_FILE)
+    path = _regular_file_within(root, root / BLIZZARD_FILE)
     if path is None:
         return {}
     found: dict[str, Transcript] = {}

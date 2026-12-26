@@ -208,7 +208,35 @@ def test_a_speaker_the_corpus_marks_under_18_is_rejected_undecoded(
 
 
 @pytest.mark.parametrize(
-    ("label", "young"), [("teens", True), ("TEENS", True), ("16", True), ("twenties", False), (None, False)]
+    ("label", "young"),
+    [
+        ("teens", True),
+        ("TEENS", True),
+        ("16", True),
+        ("17 years", True),
+        ("~16", True),
+        ("age 15", True),
+        ("2_5", True),
+        ("3_6", True),
+        ("1_8", True),
+        ("1e2", True),
+        ("nan", True),
+        ("inf", True),
+        ("young", True),
+        ("999", True),
+        ("2010", True),
+        ("120", False),
+        ("twenties", False),
+        ("fourties", False),
+        ("nineties", False),
+        ("18", False),
+        ("51", False),
+        ("I", False),
+        ("II e II", False),
+        ("I-III", False),
+        ("", False),
+        (None, False),
+    ],
 )
 def test_under_18_labels(label: str | None, young: bool) -> None:
     assert speech_corpus.under_18_label(label) is young
@@ -504,7 +532,7 @@ def test_cli_speech_scan_saves_the_scan_and_exports_nothing(tmp_path: Path, monk
 
     from argus_curator.cli import app
 
-    monkeypatch.setenv("CURATOR_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("ARGUS_CURATOR_CACHE_DIR", str(tmp_path / "cache"))
     source = tmp_path / "corpus"
     _with_line(clip(source / "a.wav"))
     clip(source / "b.wav", seed=3)

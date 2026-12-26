@@ -63,7 +63,7 @@ loopback.
   `argus_cortex.settings` on every request, so one suite-file line reaches curator and every caller using
   `peers.peer_token("curator")`.
 - Calls curator makes to a sibling carry that sibling's token through `peers.peer_auth_headers`: the lens caption
-  hand-off (`LENS_API_TOKEN`, then `ARGUS_LENS_API_TOKEN`) and argus-puppet (`ARGUS_PUPPET_API_TOKEN`).
+  hand-off (`ARGUS_LENS_API_TOKEN`, then its old name `LENS_API_TOKEN`, the order lens reads them) and argus-puppet (`ARGUS_PUPPET_API_TOKEN`).
 - Checked by `tests/test_api_token.py` (INVARIANTS.md row).
 
 ## Consequences

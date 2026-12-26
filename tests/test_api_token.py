@@ -197,7 +197,7 @@ def _lens(monkeypatch: pytest.MonkeyPatch, status: int = 200) -> list[httpx.Requ
             cortex_net.fetch, resolve=lambda host, port: ["10.0.0.5"], transport=httpx.MockTransport(handler)
         ),
     )
-    monkeypatch.setenv("CURATOR_CAPTION_ALLOWED_HOSTS", "lens:8100")
+    monkeypatch.setenv("ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS", "lens:8100")
     return seen
 
 
@@ -215,6 +215,15 @@ def test_the_caption_hand_off_sends_lens_its_token(tmp_path: Path, monkeypatch: 
     assert export._post_manifest_to_lens(_manifest(tmp_path), "http://lens:8100/caption/manifest") is True
     (req,) = seen
     assert req.headers["authorization"] == "Bearer made-up-lens-token"
+
+
+def test_the_suite_wide_lens_token_wins_over_lenss_old_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lens reads them in this order: sending the other one would be refused with 401."""
+    seen = _lens(monkeypatch)
+    monkeypatch.setenv("LENS_API_TOKEN", "made-up-stale-token")
+    monkeypatch.setenv("ARGUS_LENS_API_TOKEN", "made-up-lens-token")
+    assert export._post_manifest_to_lens(_manifest(tmp_path), "https://lens:8100/caption/manifest") is True
+    assert seen[0].headers["authorization"] == "Bearer made-up-lens-token"
 
 
 def test_the_caption_hand_off_keeps_the_token_off_plain_http_to_an_unlisted_host(
@@ -238,7 +247,7 @@ def test_the_caption_hand_off_sends_no_header_without_a_token(tmp_path: Path, mo
     [
         (401, "made-up-lens-token", "refused the token sent"),
         (401, None, "no token was sent"),
-        (503, None, "no LENS_API_TOKEN of its own"),
+        (503, None, "no ARGUS_LENS_API_TOKEN of its own"),
         (500, None, "lens answered 500"),
     ],
 )

@@ -207,11 +207,6 @@ def junk(vectors: np.ndarray, prompts: PromptVectors) -> tuple[np.ndarray, list[
     return junk_probs.sum(axis=1), kinds
 
 
-def wanted(cfg: ScanConfig, drop_junk: bool = False) -> bool:
-    """Whether the scan asks for any zero-shot score."""
-    return cfg.profile_fit or cfg.junk_check or drop_junk
-
-
 def score_images(
     results: list[ImageResult],
     embeddings: Mapping[str, Any],

@@ -102,13 +102,8 @@ def _emit_chunk(chunk: ChunkFn | None, payload: dict[str, Any]) -> None:
         chunk(payload)
 
 
-# The checks a client may hold images for, in the order a scan runs them. A
-# chunk or progress event names the ones not finished yet in ``pending_checks``.
-CHECKS = ("faces", "nsfw", "guard")
-
-
 def requested_checks(faces: FaceConfig, nsfw: NsfwConfig, guard: GuardConfig) -> list[str]:
-    """The checks this scan will run, in :data:`CHECKS` order."""
+    """The checks this scan will run, in the order a scan runs them."""
     from argus_curator import guard as guard_mod
     from argus_curator import nsfw as nsfw_mod
 
@@ -512,14 +507,12 @@ def _assign_clusters(results: list[ImageResult]) -> int:
         if rep not in group_id:
             group_id[rep] = len(group_id) + 1
 
-    multi = 0
     for r in results:
         rep = rep_of[r.rel_path]
         r.similar_group = group_id[rep]
         r.group_size = sizes[rep]
         r.is_representative = rep == r.rel_path
-    multi = sum(1 for rep, size in sizes.items() if size > 1)
-    return multi
+    return sum(1 for size in sizes.values() if size > 1)
 
 
 def _tally_reasons(rejected: list[ImageResult]) -> dict[str, int]:
@@ -544,7 +537,7 @@ def recount_identities(clusters: list[FaceCluster], results: list[ImageResult]) 
 
     members_of: dict[str, list[tuple[str, FaceDetection]]] = {}
     for r in results:
-        if is_prefiltered(r):
+        if is_prefiltered(r) or (r.reject_reason or "").startswith("changed:"):
             continue
         for f in r.faces:
             if f.cluster_id is not None:
@@ -597,6 +590,8 @@ def drop_results(summary: ScanSummary, gone: Collection[str]) -> None:
         r.is_duplicate = False
         r.duplicate_of = None
         r.duplicate_kind = None
+    for key in gone:
+        vectors.pop(key, None)
     _mark_duplicates(results, summary.config, vectors, semantic_links)
     summary.similar_clusters = _assign_clusters(results)
 

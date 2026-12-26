@@ -734,8 +734,10 @@ class CropBox(BaseModel):
 
     Recorded beside a source as ``<image>.crop.json`` (``{"left": .., "top": ..,
     "right": .., "bottom": ..}``) or passed inline in :class:`CropConfig`. A box
-    must lie inside the frame and be non-empty; one that does not makes the
-    image a ``crop:`` reject rather than letting it through uncropped.
+    must lie inside the frame and be non-empty (``right > left`` and ``bottom > top``);
+    JSON Schema cannot compare sibling fields, so validators and scanners enforce
+    the non-empty rule and make a box that breaks it a ``crop:invalid`` reject
+    rather than letting it through uncropped.
     """
 
     left: int = Field(ge=0)
@@ -1179,8 +1181,8 @@ SPEECH_EXTS = {".wav", ".flac"}
 # fails any is rejected: ``reject_reason`` names the first and
 # ``failed_checks`` every one measured. ``unreadable``: not a WAV/FLAC clip the
 # scan can decode (``reject_detail`` says why). ``corpus_under_18``: the
-# corpus's own metadata marks the speaker as under 18 (a hard exclusion, never
-# configurable). ``cer`` needs an STT engine (argus-echo#4). ``language``: the
+# corpus's own metadata marks the speaker as under 18, or carries an age label
+# not recognised as an adult's (a hard exclusion, never configurable). ``cer`` needs an STT engine (argus-echo#4). ``language``: the
 # language-ID model disputes the corpus's language label (only with
 # ``SpeechConfig.reject_language_mismatch``; by default a dispute is flagged, not rejected).
 SpeechCheck = Literal[
@@ -1893,7 +1895,7 @@ class ExportRequest(BaseModel):
     # pass a filesystem path directly.
     dest: str
     # "move" is destructive; the server rejects it unless started with
-    # --allow-move / CURATOR_ALLOW_MOVE=1. An image the scan cropped is written
+    # --allow-move / ARGUS_CURATOR_ALLOW_MOVE=1. An image the scan cropped is written
     # cropped, which neither a link nor a move can do: selecting one refuses
     # any mode but "copy".
     mode: ExportMode = "copy"
@@ -2388,7 +2390,8 @@ class SelectRequest(BaseModel):
     def _valid_as_export(self) -> SelectRequest:
         # ExportRequest owns the cross-field rules (age order, known scenes,
         # NSFW threshold range, rule names); run them here rather than copy them.
-        self.as_export_request()
+        validated = self.as_export_request()
+        self.guard_rules = validated.guard_rules
         return self
 
     def as_export_request(self) -> ExportRequest:

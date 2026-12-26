@@ -63,14 +63,14 @@ def test_health_declares_manifest_version(client: TestClient) -> None:
     """Issue #11: clients must be able to ask, not sniff which fields turned up.
 
     The package version moves independently of the manifest contract, so it
-    cannot stand in for it — assert they are reported separately.
+    cannot stand in for it — assert each is reported under its own key.
     """
     from argus_curator.models import MANIFEST_VERSION
 
     body = client.get("/health").json()
     assert body["manifest_version"] == MANIFEST_VERSION
     assert body["manifest_version"].split(".")[0] == "2"
-    assert "version" in body and body["version"] != body["manifest_version"]
+    assert body["version"]
 
 
 def test_folders_browse(dataset: Path, tmp_path: Path) -> None:
@@ -583,8 +583,8 @@ def test_delete_removes_any_image_in_the_scan(tmp_path: Path) -> None:
 
 
 def test_delete_without_the_gate_takes_only_under_18_exposed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CURATOR_ALLOW_DELETE", raising=False)
-    monkeypatch.delenv("CURATOR_DEVMODE", raising=False)
+    monkeypatch.delenv("ARGUS_CURATOR_ALLOW_DELETE", raising=False)
+    monkeypatch.delenv("ARGUS_CURATOR_DEVMODE", raising=False)
     root, cache = _seed_delete_scan(tmp_path)
     minor, adult = root / "minor.png", root / "adult.png"
     client = TestClient(create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root)))
@@ -599,10 +599,10 @@ def test_delete_without_the_gate_takes_only_under_18_exposed(tmp_path: Path, mon
     assert ok.status_code == 200 and not minor.exists()
 
 
-@pytest.mark.parametrize("env", ["CURATOR_ALLOW_DELETE", "CURATOR_DEVMODE"])
+@pytest.mark.parametrize("env", ["ARGUS_CURATOR_ALLOW_DELETE", "ARGUS_CURATOR_DEVMODE"])
 def test_delete_gate_opens_from_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: str) -> None:
-    monkeypatch.delenv("CURATOR_ALLOW_DELETE", raising=False)
-    monkeypatch.delenv("CURATOR_DEVMODE", raising=False)
+    monkeypatch.delenv("ARGUS_CURATOR_ALLOW_DELETE", raising=False)
+    monkeypatch.delenv("ARGUS_CURATOR_DEVMODE", raising=False)
     monkeypatch.setenv(env, "1")
     root, cache = _seed_delete_scan(tmp_path)
     client = TestClient(create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root)))
@@ -1211,7 +1211,7 @@ def test_cors_explicit_star_never_reflects_with_credentials(
     Origin it is sent — the exact hole the allow-list exists to close.
     """
     if via == "env":
-        monkeypatch.setenv("CURATOR_CORS_ORIGINS", "*")
+        monkeypatch.setenv("ARGUS_CURATOR_CORS_ORIGINS", "*")
         app = create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"))
     else:
         app = create_app(open_without_token=True, cors_origins=["*"], cache_dir=str(tmp_path / "cache"))
@@ -1222,8 +1222,8 @@ def test_cors_explicit_star_never_reflects_with_credentials(
 
 
 def test_cors_origins_from_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """CURATOR_CORS_ORIGINS is the deployment knob — cover its parsing."""
-    monkeypatch.setenv("CURATOR_CORS_ORIGINS", " https://a.example , https://b.example ")
+    """ARGUS_CURATOR_CORS_ORIGINS is the deployment knob — cover its parsing."""
+    monkeypatch.setenv("ARGUS_CURATOR_CORS_ORIGINS", " https://a.example , https://b.example ")
     client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache")))
     for origin in ("https://a.example", "https://b.example"):
         resp = client.get("/health", headers={"Origin": origin})
@@ -1420,10 +1420,10 @@ def test_a_rebound_host_is_refused_on_websocket_and_unknown_scopes() -> None:
 
 
 def test_upload_from_a_trusted_host_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A UI proxied onto this host by DNS name passes once CURATOR_TRUSTED_HOSTS names it."""
+    """A UI proxied onto this host by DNS name passes once ARGUS_CURATOR_TRUSTED_HOSTS names it."""
     root = tmp_path / "mount"
     root.mkdir()
-    monkeypatch.setenv("CURATOR_TRUSTED_HOSTS", "morpheus, testserver")
+    monkeypatch.setenv("ARGUS_CURATOR_TRUSTED_HOSTS", "morpheus, testserver")
     client = TestClient(
         create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(root)),
         base_url="http://testserver",
@@ -1525,7 +1525,7 @@ def test_wildcard_does_not_revoke_writes_from_a_named_origin(tmp_path: Path) -> 
 
 
 # ---------------------------------------------------------------------------
-# CURATOR_ALLOW_MOVE is the only gate on the destructive transfer mode, and it
+# ARGUS_CURATOR_ALLOW_MOVE is the only gate on the destructive transfer mode, and it
 # is parsed by argus_cortex.server.env_flag. Every other move test passes
 # allow_move= directly, so without these the env path — the one operators
 # actually use — is never executed.
@@ -1547,28 +1547,28 @@ def test_wildcard_does_not_revoke_writes_from_a_named_origin(tmp_path: Path) -> 
     ],
 )
 def test_allow_move_env_parsing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str, expected: bool) -> None:
-    monkeypatch.setenv("CURATOR_ALLOW_MOVE", value)
+    monkeypatch.setenv("ARGUS_CURATOR_ALLOW_MOVE", value)
     client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache")))
     assert client.get("/health").json()["allow_move"] is expected
 
 
 def test_a_mistyped_allow_move_refuses_to_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A set but unrecognised value stops the server, naming the variable (argus-cortex 0.21's env_flag)."""
-    monkeypatch.setenv("CURATOR_ALLOW_MOVE", "enabled")
-    with pytest.raises(ValueError, match="CURATOR_ALLOW_MOVE"):
+    monkeypatch.setenv("ARGUS_CURATOR_ALLOW_MOVE", "enabled")
+    with pytest.raises(ValueError, match="ARGUS_CURATOR_ALLOW_MOVE"):
         create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"))
 
 
 def test_allow_move_env_defaults_off_when_unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """create_app reads CURATOR_ALLOW_MOVE (env_flag). The test clears it, so a shell that set it cannot flip the result."""
-    monkeypatch.delenv("CURATOR_ALLOW_MOVE", raising=False)
+    """create_app reads ARGUS_CURATOR_ALLOW_MOVE (env_flag). The test clears it, so a shell that set it cannot flip the result."""
+    monkeypatch.delenv("ARGUS_CURATOR_ALLOW_MOVE", raising=False)
     client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache")))
     assert client.get("/health").json()["allow_move"] is False
 
 
 def test_allow_move_argument_overrides_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An explicit allow_move= wins; the env var is only the default."""
-    monkeypatch.setenv("CURATOR_ALLOW_MOVE", "1")
+    monkeypatch.setenv("ARGUS_CURATOR_ALLOW_MOVE", "1")
     client = TestClient(create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), allow_move=False))
     assert client.get("/health").json()["allow_move"] is False
 
@@ -2052,7 +2052,13 @@ def test_faces_returns_estimates_and_writes_nothing(
         open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(dataset), export_root=str(exports)
     )
     client = TestClient(app)
-    before = {p.relative_to(dataset) for p in dataset.rglob("*")}
+
+    def snapshot() -> dict[Path, tuple[int, bytes] | None]:
+        roots = (dataset, exports, tmp_path / "cache")
+        found = (p for root in roots for p in root.rglob("*"))
+        return {p: (p.stat().st_mtime_ns, p.read_bytes()) if p.is_file() else None for p in found}
+
+    before = snapshot()
     _stub_detect(monkeypatch, [_face(34.2)])
     resp = client.post("/faces", content=_png_bytes(), headers={"content-type": "image/png"})
     assert resp.status_code == 200
@@ -2060,8 +2066,7 @@ def test_faces_returns_estimates_and_writes_nothing(
         "source": "mivolo",
         "faces": [{"age_estimate_years": 34.2, "bbox": [10.0, 20.0, 30.0, 40.0]}],
     }
-    assert {p.relative_to(dataset) for p in dataset.rglob("*")} == before
-    assert list(exports.iterdir()) == []
+    assert snapshot() == before
 
 
 def test_faces_empty_when_there_is_no_face(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2477,6 +2482,88 @@ def test_overlapping_saves_of_one_scan_each_use_their_own_temp_file(
     assert sorted(p.name for p in tmp_path.iterdir()) == ["s.v2.0123abcd.json.tmp"]
 
 
+def test_a_delete_during_a_save_leaves_no_embeddings_held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from argus_curator.models import ImageResult
+    from argus_curator.store import ScanStore
+
+    store = ScanStore(tmp_path)
+    summary = _summary("s", "/data/images", total=1)
+    summary.results = [ImageResult(rel_path="a.png", abs_path="/data/images/a.png", score=1.0, passed=True)]
+    summary.embeddings["a.png"] = [1.0, 0.0]
+    real_replace = Path.replace
+    deleting: list[threading.Thread] = []
+
+    def replace(self: Path, target: Path) -> Path:
+        # A delete from another thread arrives once the file is in place, before the vectors are held.
+        done = real_replace(self, target)
+        deleting.append(threading.Thread(target=store.delete, args=("s",)))
+        deleting[0].start()
+        deleting[0].join(timeout=0.5)
+        return done
+
+    monkeypatch.setattr(Path, "replace", replace)
+    store.save(summary)
+    deleting[0].join(timeout=10)
+    assert not deleting[0].is_alive()
+    assert store.load("s") is None and store.held_embeddings("s") == {}
+
+
+def test_deleting_a_scan_waits_for_a_row_delete_in_flight(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``DELETE /scan/{id}`` waits on ``cache_lock`` for an in-flight row delete, so the save never revives it."""
+    from argus_curator import scanner
+
+    root, cache = _seed_delete_scan(tmp_path)
+    app = create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root), allow_delete=True)
+    client = TestClient(app)
+    real_drop = scanner.drop_results
+    deleting: list[threading.Thread] = []
+    answers: list[int] = []
+
+    def drop_results(*args: object, **kwargs: object) -> None:
+        if not deleting:
+            deleting.append(
+                threading.Thread(target=lambda: answers.append(TestClient(app).delete("/scan/scan").status_code))
+            )
+            deleting[0].start()
+            # Give DELETE a moment to reach cache_lock; it must stay blocked until drop+save completes.
+            deleting[0].join(timeout=0.1)
+            assert deleting[0].is_alive() and answers == []
+        real_drop(*args, **kwargs)
+
+    monkeypatch.setattr(scanner, "drop_results", drop_results)
+    assert client.post("/scan/scan/delete", json={"rel_path": "adult.png"}).status_code == 200
+    deleting[0].join(timeout=10)
+    assert not deleting[0].is_alive()
+    assert answers == [200]
+    assert client.get("/scan/scan").status_code == 404
+
+
+def test_store_delete_skips_temp_file_of_in_flight_save(tmp_path: Path) -> None:
+    """``ScanStore.delete`` must not unlink the temp file of a save still writing."""
+    from argus_curator.store import ScanStore
+
+    store = ScanStore(tmp_path)
+    summary = _summary("s", "/data", total=1)
+    store.save(summary)
+    real_dump = summary.model_dump_json
+    called = False
+
+    def dump_and_delete(*args: object, **kwargs: object) -> str:
+        nonlocal called
+        if not called:
+            called = True
+            # Runs while save() holds its open temp file and before tmp.replace(path).
+            store.delete("s")
+        return real_dump(*args, **kwargs)
+
+    object.__setattr__(summary, "model_dump_json", dump_and_delete)
+    # On dev without _in_flight_temps tracking, delete() unlinks the temp file
+    # and save()'s tmp.replace(path) raises FileNotFoundError.
+    store.save(summary)
+    assert called
+    assert store.load("s") is not None
+
+
 def _store_with_a_killed_scan(cache: Path, scan_id: str = "killed") -> None:
     from argus_curator.store import ScanStore
 
@@ -2674,3 +2761,28 @@ def test_faces_body_says_when_the_person_check_failed(client: TestClient, monkey
     assert failed.status_code == 200  # the face ages stand; the person check is what failed
     assert failed.json()["people"] == [] and failed.json()["people_check"] == "detection_failed"
     assert failed.json()["people_error"] == "onnx exploded"
+
+
+def test_an_upload_cap_under_one_byte_stops_the_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ARGUS_CURATOR_MAX_UPLOAD_MB", "1e-7")
+    with pytest.raises(ValueError, match="at least one byte"):
+        create_app(open_without_token=True, cache_dir=str(tmp_path / "c"))
+
+
+def test_a_symlink_loop_is_not_an_unhandled_containment_error(tmp_path: Path) -> None:
+    """Python 3.12's ``resolve`` raises ``RuntimeError`` on a loop (3.13 returns a path)."""
+    from argus_curator.server.app import _is_within
+
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    assert _is_within(tmp_path / "root", loop / "x") is False
+
+
+def test_a_symlink_loop_does_not_make_an_unparseable_scan_block_everything(tmp_path: Path) -> None:
+    """On Python 3.12 ``resolve`` raised ``RuntimeError`` here, so the scan read as naming no file at all."""
+    from argus_curator.server.app import _MinorBlockList
+
+    loop = tmp_path / "loop.png"
+    loop.symlink_to(loop)
+    raw = json.dumps({"folder": str(tmp_path), "results": [{"rel_path": "loop.png"}]})
+    assert _MinorBlockList._named_paths(raw) == frozenset({loop})

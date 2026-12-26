@@ -24,13 +24,13 @@ from argus_cortex.moderation.nudenet import MIN_REPORTED_SCORE, to_result
 # The request shape and number check are NudeNet's: EraX speaks the same API.
 from argus_cortex.moderation.transport import CheckFailed, is_number, multipart_image, post_json, service_url
 
+from argus_curator import declared
 from argus_curator.imagedata import ImageData
 from argus_curator.models import EraxDetection, EraxLabel, EraxResult, ImageResult, NsfwConfig
 from argus_curator.remote import RemoteService, check_all
 
-URL_ENV = "ARGUS_CURATOR_ERAX_URL"
-TIMEOUT_ENV = "ARGUS_CURATOR_ERAX_TIMEOUT"
-WORKERS_ENV = "ARGUS_CURATOR_ERAX_WORKERS"
+URL_ENV = declared.ERAX_URL.name
+WORKERS_ENV = declared.ERAX_WORKERS.name
 DEFAULT_TIMEOUT = 30.0
 DEFAULT_WORKERS = 4
 
@@ -153,7 +153,9 @@ class EraxClient:
 
 
 PEER = "erax"
-SERVICE = RemoteService(PEER, URL_ENV, TIMEOUT_ENV, WORKERS_ENV, EraxClient, DEFAULT_TIMEOUT, DEFAULT_WORKERS)
+SERVICE = RemoteService(
+    PEER, URL_ENV, declared.ERAX_TIMEOUT, declared.ERAX_WORKERS, EraxClient, DEFAULT_TIMEOUT, DEFAULT_WORKERS
+)
 
 
 def client() -> EraxClient | None:

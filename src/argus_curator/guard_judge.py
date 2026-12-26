@@ -23,28 +23,24 @@ from __future__ import annotations
 
 import base64
 import contextlib
-import ipaddress
 import json
 import re
-import socket
 from collections.abc import Iterator
 from urllib.parse import urlsplit
 
-import structlog
 from argus_cortex.moderation import GuardCheckFailed, ModerationConfigError
 from argus_cortex.moderation.singguard import EXPLANATION_MAX, downscale
 from argus_cortex.moderation.transport import request_json
+from argus_cortex.net import is_self_hosted_host
 
+from argus_curator import declared
 from argus_curator.models import GuardResult
-from argus_curator.remote import env_value, float_env, peer_base, url_env_in_use
+from argus_curator.remote import peer_base, positive_number, url_env_in_use
 from argus_curator.runtime import VRAM_MB, ModelUnavailable, gpu_coordinator
 
-logger = structlog.get_logger()
-
-URL_ENV = "ARGUS_CURATOR_GUARD_JUDGE_URL"
+URL_ENV = declared.GUARD_JUDGE_URL.name
 PEER = "guard-judge"  # then the suite-wide ARGUS_GUARD_JUDGE_URL (argus_cortex.peers)
-MODEL_ENV = "ARGUS_CURATOR_GUARD_JUDGE_MODEL"
-TIMEOUT_ENV = "ARGUS_CURATOR_GUARD_JUDGE_TIMEOUT"
+MODEL_ENV = declared.GUARD_JUDGE_MODEL.name
 DEFAULT_MODEL = "qwen3-vl:8b-instruct"
 DEFAULT_TIMEOUT = 120.0
 KIND = "guard-judge"
@@ -53,9 +49,6 @@ THINKING = "judge"
 # The statuses a SingGuard server answers when its reasoning ended without a verdict.
 NO_VERDICT = re.compile(r"\bHTTP 50[02]\b")
 
-_LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".home.arpa")
-# Dotted numeric forms libc's inet_aton accepts (127.1, 0x7f.0.0.1, 0177.0.0.1) and ipaddress.ip_address does not.
-INET_ATON_FORM = re.compile(r"^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$", re.IGNORECASE)
 _RULE_MAX = 200
 _HEADING = re.compile(r"^#+\s*([A-Z]\.\s.+?)\s*$", re.MULTILINE)
 
@@ -83,34 +76,14 @@ def is_no_verdict(exc: Exception) -> bool:
     return isinstance(exc, GuardCheckFailed) and NO_VERDICT.search(str(exc)) is not None
 
 
-def _literal_address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
-    """*host* as an IP, including inet_aton shorthand, or None when it is a name."""
-    try:
-        return ipaddress.ip_address(host)
-    except ValueError:
-        pass
-    if INET_ATON_FORM.fullmatch(host) is None:
-        return None
-    try:
-        return ipaddress.IPv4Address(socket.inet_aton(host))
-    except OSError:
-        return None
-
-
 def self_hosted(url: str) -> bool:
-    """*url*'s host is a private, loopback, link-local or CGNAT address, or a local name (``localhost``,
-    ``.local``, ``.lan``, ``.internal``, ``.home.arpa``, or a bare name such as a compose service).
-
-    Shorthand literals the HTTP client accepts (``127.1``, ``10.1``, ``0x7f.0.0.1``) are classified as the
-    address ``inet_aton`` gives them, not as public DNS names.
-    """
-    host = (urlsplit(url).hostname or "").rstrip(".").lower()
-    if not host:
+    """*url*'s host is self-hosted by cortex's rule (:func:`argus_cortex.net.is_self_hosted_host`): a non-global
+    address or a local name. A URL that doesn't parse is not."""
+    try:
+        host = urlsplit(url).hostname or ""
+    except ValueError:
         return False
-    address = _literal_address(host)
-    if address is None:
-        return host == "localhost" or "." not in host or host.endswith(_LOCAL_SUFFIXES)
-    return not address.is_global
+    return is_self_hosted_host(host)
 
 
 def user_prompt(text: str) -> str:
@@ -123,7 +96,7 @@ def user_prompt(text: str) -> str:
 
 
 def model() -> str:
-    return env_value(MODEL_ENV) or DEFAULT_MODEL
+    return declared.GUARD_JUDGE_MODEL.get() or DEFAULT_MODEL
 
 
 def base_url() -> str | None:
@@ -132,7 +105,10 @@ def base_url() -> str | None:
     base = peer_base(PEER, URL_ENV)
     if base is None:
         return None
-    parts = urlsplit(base)
+    try:
+        parts = urlsplit(base)
+    except ValueError:
+        raise ModelUnavailable(f"{url_env_in_use(PEER, URL_ENV)} must be an http(s) URL") from None
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise ModelUnavailable(f"{url_env_in_use(PEER, URL_ENV)} must be an http(s) URL")
     if not self_hosted(base):
@@ -242,4 +218,4 @@ def judge() -> GuardJudge | None:
     base = base_url()
     if base is None:
         return None
-    return GuardJudge(base, model(), float_env(TIMEOUT_ENV, DEFAULT_TIMEOUT))
+    return GuardJudge(base, model(), positive_number(declared.GUARD_JUDGE_TIMEOUT, DEFAULT_TIMEOUT))

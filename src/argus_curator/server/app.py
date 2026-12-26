@@ -21,7 +21,7 @@ unset those routes answer 503 unless ``create_app(open_without_token=True)``,
 which ``serve`` passes only when it binds loopback. Curator has no ``/admin``
 route, so nothing is exempt. Reads stay open to whoever reaches the port, and
 every request, read or write, is refused unless its ``Host`` is an IP literal,
-``localhost``, or a name in ``CURATOR_TRUSTED_HOSTS``, so a DNS-rebound page
+``localhost``, or a name in ``ARGUS_CURATOR_TRUSTED_HOSTS``, so a DNS-rebound page
 cannot read the dataset either.
 
 ``POST /scan/folder`` (and its stream) with ``target_profile.modality`` ``speech``
@@ -37,6 +37,7 @@ import ipaddress
 import json
 import os
 import queue
+import re
 import socket
 import threading
 import uuid
@@ -67,7 +68,7 @@ import structlog
 from PIL import Image, ImageFilter
 from pydantic import BaseModel, Field
 
-from argus_curator import __version__, crops, export, scanner, speech_export, speech_select
+from argus_curator import __version__, crops, declared, export, scanner, speech_export, speech_select
 from argus_curator import bodypose as bodypose_mod
 from argus_curator import consent as consent_mod
 from argus_curator import dnsmos as dnsmos_mod
@@ -87,9 +88,6 @@ from argus_curator.consent import ConsentRefused
 from argus_curator.embeddings import embeddings_available
 from argus_curator.faces import faces_available
 from argus_curator.garments import garments_available
-
-# cortex 0.23 parses these itself: use its HostGuard and drop this once the pin allows it.
-from argus_curator.guard_judge import INET_ATON_FORM
 from argus_curator.models import (
     MANIFEST_VERSION,
     SPEECH_MANIFEST_VERSION,
@@ -302,7 +300,7 @@ def _is_within(root: Path, candidate: Path) -> bool:
     """True when *candidate* is *root* or lies under it (both resolved)."""
     try:
         candidate, root = candidate.resolve(), root.resolve()
-    except (ValueError, OSError):
+    except (ValueError, OSError, RuntimeError):  # RuntimeError: a symlink loop on Python 3.12
         return False
     return candidate == root or root in candidate.parents
 
@@ -338,7 +336,7 @@ class _MinorBlockList:
                 continue
             for raw in (r.abs_path, str(Path(summary.folder) / r.rel_path)):
                 try:
-                    blocked.add(Path(raw).resolve())
+                    blocked.add(Path(os.path.realpath(raw)))  # no RuntimeError on a 3.12 loop
                 except (ValueError, OSError):
                     continue
         return frozenset(blocked)
@@ -356,7 +354,7 @@ class _MinorBlockList:
                     row.get("rel_path") and folder and str(Path(folder) / row["rel_path"]),
                 ):
                     if raw_path:
-                        blocked.add(Path(raw_path).resolve())
+                        blocked.add(Path(os.path.realpath(raw_path)))
         except Exception:
             return None
         return frozenset(blocked)
@@ -511,30 +509,22 @@ _FACES_LEASE_WAIT_S = 30.0
 
 
 # Largest single uploaded file (POST /upload, a multipart POST /faces), in MiB.
-_MAX_UPLOAD_ENV = "CURATOR_MAX_UPLOAD_MB"
-_MAX_UPLOAD_MB_DEFAULT = 50
-
-
 def _max_upload_bytes() -> int:
-    """The per-file upload cap from ``CURATOR_MAX_UPLOAD_MB`` (default 50), in bytes.
+    """The per-file upload cap from ``ARGUS_CURATOR_MAX_UPLOAD_MB`` (default 50), in bytes.
 
-    A value that is not a positive number fails the start rather than falling back.
+    A value that is not a positive number fails the start rather than falling back,
+    naming the variable it was read from (the old name still works).
     """
-    raw = os.environ.get(_MAX_UPLOAD_ENV, "").strip()
-    if not raw:
-        return _MAX_UPLOAD_MB_DEFAULT * 1024 * 1024
+    name = (declared.MAX_UPLOAD_MB.source() or "").partition(":")[2] or declared.MAX_UPLOAD_MB.name
     try:
-        mb = float(raw)
+        mb = float(declared.MAX_UPLOAD_MB.get() or "")
     except ValueError:
         mb = 0.0
     if not mb > 0 or mb == float("inf"):
-        raise ValueError(f"{_MAX_UPLOAD_ENV} must be a positive number of MiB")
-    return int(mb * 1024 * 1024)
-
-
-def _env_list(name: str) -> list[str]:
-    """The comma-separated values of env var *name*, stripped; empty when unset."""
-    return [v.strip() for v in os.environ.get(name, "").split(",") if v.strip()]
+        raise ValueError(f"{name} must be a positive number of MiB")
+    if (limit := int(mb * 1024 * 1024)) < 1:
+        raise ValueError(f"{name} must come to at least one byte")
+    return limit
 
 
 def _gpu_unavailable(exc: Exception) -> HTTPException:
@@ -614,7 +604,7 @@ def _faces_from_bytes(data: bytes, body: bool = False) -> dict[str, Any]:
 
 # The service token every route that isn't a read needs (cortex ADR-0012, docs/adr/0014): the name is
 # argus_cortex.peers.peer_token_env("curator"), so one suite-file line reaches curator and its callers.
-API_TOKEN_ENV = "ARGUS_CURATOR_API_TOKEN"
+API_TOKEN_ENV = declared.API_TOKEN.name
 
 
 def _request_hostname(hostport: str) -> str | None:
@@ -624,6 +614,11 @@ def _request_hostname(hostport: str) -> str | None:
     except ValueError:
         return None
     return name.lower().rstrip(".") if name else None
+
+
+# Dotted numeric forms libc's inet_aton accepts (127.1, 0x7f.0.0.1) and ipaddress.ip_address does not.
+# cortex's HostGuard parses these itself: use it and drop this.
+_INET_ATON_FORM = re.compile(r"^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$", re.IGNORECASE)
 
 
 def _host_rebind_proof(host: str) -> bool:
@@ -639,7 +634,7 @@ def _host_rebind_proof(host: str) -> bool:
         return True
     except ValueError:
         pass
-    if INET_ATON_FORM.fullmatch(host) is None:
+    if _INET_ATON_FORM.fullmatch(host) is None:
         return False
     try:
         socket.inet_aton(host)
@@ -653,7 +648,7 @@ class _HostGuard:
 
     The write-guard only sees unsafe methods, so a rebinding page could otherwise GET images, scans and
     the folder tree. IP literals and localhost need no entry; a UI on a DNS name lists it in
-    ``CURATOR_TRUSTED_HOSTS``, the same list as same-host writes.
+    ``ARGUS_CURATOR_TRUSTED_HOSTS``, the same list as same-host writes.
     """
 
     def __init__(self, app: Any, trusted: set[str]) -> None:
@@ -698,9 +693,9 @@ def create_app(
     traversal escapes), and the endpoints refuse outright when their root is
     not configured. ``mode="move"`` — the one destructive transfer mode — is
     rejected unless *allow_move* is enabled. ``POST /scan/{id}/delete`` takes
-    any image in the scan only with *allow_delete* (``CURATOR_ALLOW_DELETE=1``
-    or ``CURATOR_DEVMODE=1``); without it, only an under-18 exposed image.
-    *trusted_hosts* (``CURATOR_TRUSTED_HOSTS``) names the DNS names a browser may
+    any image in the scan only with *allow_delete* (``ARGUS_CURATOR_ALLOW_DELETE=1``
+    or ``ARGUS_CURATOR_DEVMODE=1``); without it, only an under-18 exposed image.
+    *trusted_hosts* (``ARGUS_CURATOR_TRUSTED_HOSTS``) names the DNS names a browser may
     send as ``Host`` (reads and same-host writes). An IP literal or ``localhost``
     needs none. Any other ``Host`` is refused, which is what stops DNS rebinding.
 
@@ -724,11 +719,11 @@ def create_app(
         lifespan=lifespan,
         # One app-wide dependency, so a route added later is covered without being named. No route is exempt:
         # curator has no /admin route with a token of its own.
-        dependencies=[Depends(api_token(API_TOKEN_ENV, open_without_token=open_without_token))],
+        dependencies=[Depends(api_token(declared.API_TOKEN, open_without_token=open_without_token))],
     )
 
     if cors_origins is None:
-        cors_origins = _env_list("CURATOR_CORS_ORIGINS") or None
+        cors_origins = declared.csv(declared.CORS_ORIGINS) or None
 
     # A literal wildcard is only honoured by browsers without credentials; with
     # allow_credentials=True Starlette reflects any Origin back, which defeats
@@ -743,7 +738,7 @@ def create_app(
     #
     # The "*" is dropped rather than allowed to collapse the whole list: a
     # wildcard co-listed with a real origin (`--cors-origin '*' --cors-origin
-    # https://studio.example`, or CURATOR_CORS_ORIGINS=*,https://studio.example)
+    # https://studio.example`, or ARGUS_CURATOR_CORS_ORIGINS=*,https://studio.example)
     # must still grant that named origin its writes, or naming it — the one
     # documented way to get them — silently does nothing.
     named = [o for o in (cors_origins or []) if o != "*"]
@@ -762,9 +757,9 @@ def create_app(
     # A same-host write passes by bare hostname only for an IP literal or
     # localhost: under DNS rebinding the browser sends the attacker's name as
     # both Origin and Host. A server reached by a DNS name (a UI proxied onto
-    # http://morpheus:8101) lists that name in CURATOR_TRUSTED_HOSTS.
+    # http://morpheus:8101) lists that name in ARGUS_CURATOR_TRUSTED_HOSTS.
     if trusted_hosts is None:
-        trusted_hosts = _env_list("CURATOR_TRUSTED_HOSTS")
+        trusted_hosts = declared.csv(declared.TRUSTED_HOSTS)
     app.add_middleware(WriteGuard, refuse=cross_site_refuse(trusted_origins, trusted_hosts))
     # Outside the write-guard (added later, so it runs first) and inside CORS: a rebound
     # Host is a 403 on GET as well as POST, and a browser still receives the CORS headers.
@@ -789,12 +784,11 @@ def create_app(
     app.state.scan_gate = gate
     app.state.scan_store = store
     # Containment roots. Scans/thumbs/uploads resolve under the source root;
-    # export destinations under the export root. The ARGUS_* names are the
-    # deployment-facing ones (argus-halo); CURATOR_* are kept for compose.
-    default_source = source_root or os.environ.get("ARGUS_CURATOR_SCAN_ROOT") or os.environ.get("CURATOR_SOURCE_PATH")
-    default_export = export_root or os.environ.get("ARGUS_CURATOR_EXPORT_ROOT") or os.environ.get("CURATOR_EXPORT_PATH")
+    # export destinations under the export root.
+    default_source = source_root or declared.SCAN_ROOT.get()
+    default_export = export_root or declared.EXPORT_ROOT.get()
     if allow_move is None:
-        allow_move = env_flag("CURATOR_ALLOW_MOVE")
+        allow_move = env_flag(declared.ALLOW_MOVE)
     # Fails the start on an unknown ARGUS_CURATOR_MINOR_EXPOSED, rather than a
     # first selection or delete: never a silent fallback to another rule.
     minor_rule = minor_exposed_mode()
@@ -805,7 +799,7 @@ def create_app(
     if allow_delete is None:
         # Two flags, either one enough: devmode is the broad "this is my own
         # box" switch, allow-delete the narrow one for a deployment.
-        allow_delete = env_flag("CURATOR_ALLOW_DELETE") or env_flag("CURATOR_DEVMODE")
+        allow_delete = env_flag(declared.ALLOW_DELETE) or env_flag(declared.DEVMODE)
 
     def _root_or_400(configured: str | None, kind: str, env: str) -> Path:
         if not configured:
@@ -824,7 +818,7 @@ def create_app(
         cached scan of an arbitrary directory read or export files the source
         root is supposed to fence off, so it is re-checked against config here.
         """
-        root = _root_or_400(default_source, "source", "CURATOR_SOURCE_PATH")
+        root = _root_or_400(default_source, "source", declared.SCAN_ROOT.name)
         folder = Path(summary.folder)
         if not _is_within(root, folder):
             raise HTTPException(
@@ -874,8 +868,8 @@ def create_app(
             "export_sidecars": True,
             # POST /scan/{id}/delete takes any image in the scan, not only an
             # under-18 exposed one (0.12 and later, and only when the server
-            # was started with --allow-delete / CURATOR_ALLOW_DELETE=1 or
-            # CURATOR_DEVMODE=1).
+            # was started with --allow-delete / ARGUS_CURATOR_ALLOW_DELETE=1 or
+            # ARGUS_CURATOR_DEVMODE=1).
             "delete_any": allow_delete,
             # POST /faces is up when InsightFace and MiVOLO can run (darkroom probes this).
             # Off the event loop: the first probe imports the whole InsightFace stack.
@@ -891,7 +885,7 @@ def create_app(
             "gpu_coordinator": gpu_coordinator().name,
             # Whether a write (any method but GET/HEAD/OPTIONS) needs ARGUS_CURATOR_API_TOKEN now (docs/adr/0014),
             # so a UI asks for the token before a refused write.
-            "api_token_required": api_token_required(API_TOKEN_ENV, open_without_token),
+            "api_token_required": api_token_required(declared.API_TOKEN, open_without_token),
         }
 
     # GET /health is cortex's ServiceHealth (one shape for the suite, argus-iris's directory reads it) with
@@ -977,7 +971,7 @@ def create_app(
         path: str = Query("", description="folder path relative to the mount root"),
     ) -> dict[str, Any]:
         """Browse Docker-mounted folders under the configured source root."""
-        root = _root_or_400(default_source, "source", "CURATOR_SOURCE_PATH")
+        root = _root_or_400(default_source, "source", declared.SCAN_ROOT.name)
         return await asyncio.to_thread(_browse_folders, root, path)
 
     def _resolve_scan_folder(requested: str) -> Path:
@@ -987,7 +981,7 @@ def create_app(
         tolerated only when it already lies inside the root (compat with UIs
         that echo back ``abs_path`` from ``/folders``).
         """
-        root = _root_or_400(default_source, "source", "CURATOR_SOURCE_PATH")
+        root = _root_or_400(default_source, "source", declared.SCAN_ROOT.name)
         folder = _resolve_within(root, requested)
         if not folder.is_dir():
             raise HTTPException(status_code=400, detail=f"not a directory under the scan root: {requested}")
@@ -1040,21 +1034,21 @@ def create_app(
                     detail=f"watermark detection requested but {watermarks_mod.SERVICE.env_in_use()} {state}",
                 )
         wanted = (
-            (req.faces.fairface, fairface_available, "FairFace", "ARGUS_CURATOR_FAIRFACE_MODEL", "fairface-convert"),
-            (req.faces.mivolo, mivolo_available, "MiVOLO", "ARGUS_CURATOR_MIVOLO_MODEL", "mivolo-convert"),
-            (req.scenes.enabled, scenes_available, "Places365", "ARGUS_CURATOR_PLACES365_MODEL", "places365-convert"),
+            (req.faces.fairface, fairface_available, "FairFace", declared.FAIRFACE_MODEL.name, "fairface-convert"),
+            (req.faces.mivolo, mivolo_available, "MiVOLO", declared.MIVOLO_MODEL.name, "mivolo-convert"),
+            (req.scenes.enabled, scenes_available, "Places365", declared.PLACES365_MODEL.name, "places365-convert"),
             (
                 req.garments.enabled,
                 garments_available,
                 "Fashionpedia",
-                "ARGUS_CURATOR_GARMENTS_MODEL",
+                declared.GARMENTS_MODEL.name,
                 "garments-convert",
             ),
             (
                 req.embeddings.enabled,
                 embeddings_available,
                 "CLIP embedding",
-                "ARGUS_CURATOR_EMBEDDINGS_MODEL",
+                declared.EMBEDDINGS_MODEL.name,
                 "embeddings-convert",
             ),
         )
@@ -1340,7 +1334,12 @@ def create_app(
         cancelled = gate.cancel()
         if cancelled is not None and not await asyncio.to_thread(gate.wait_idle, _PURGE_WAIT_S):
             raise HTTPException(status_code=409, detail="the running scan has not stopped yet; try again")
-        deleted = await asyncio.to_thread(store.delete_all)
+
+        def _delete_all() -> int:
+            with cache_lock:  # not between a row drop's reload and its save, which would bring a scan back
+                return store.delete_all()
+
+        deleted = await asyncio.to_thread(_delete_all)
         return {"cancelled": cancelled, "deleted": deleted}
 
     @app.delete("/scan/{scan_id}")
@@ -1353,7 +1352,12 @@ def create_app(
         active = gate.snapshot()
         if active is not None and active["scan_id"] == scan_id:
             raise HTTPException(status_code=409, detail="that scan is still running; stop it first")
-        if not await asyncio.to_thread(store.delete, scan_id):
+
+        def _delete() -> bool:
+            with cache_lock:  # not between a row drop's reload and its save, which would bring the scan back
+                return store.delete(scan_id)
+
+        if not await asyncio.to_thread(_delete):
             raise HTTPException(status_code=404, detail=f"unknown scan_id: {scan_id}")
         return {"scan_id": scan_id, "deleted": True}
 
@@ -1375,7 +1379,7 @@ def create_app(
             if summary is None:
                 raise HTTPException(status_code=404, detail=f"unknown scan_id: {scan_id}")
             return _scan_root_or_400(summary)
-        return _root_or_400(default_source, "source", "CURATOR_SOURCE_PATH")
+        return _root_or_400(default_source, "source", declared.SCAN_ROOT.name)
 
     def _image_file(path: str, scan_id: str | None, root: Path | None = None) -> Path:
         target = _resolve_within(root if root is not None else _media_root(scan_id), path)
@@ -1535,7 +1539,7 @@ def create_app(
                 status_code=403,
                 detail=(
                     "deleting this image is disabled on this server (start with --allow-delete / "
-                    "CURATOR_ALLOW_DELETE=1 or CURATOR_DEVMODE=1); only an image with a MiVOLO age "
+                    "ARGUS_CURATOR_ALLOW_DELETE=1 or ARGUS_CURATOR_DEVMODE=1); only an image with a MiVOLO age "
                     "under 18 and an exposed score of at least 0.2 can be deleted without it"
                 ),
             )
@@ -1587,9 +1591,11 @@ def create_app(
         summary = store.load(scan_id) if scan_id else None
         if scan_id and summary is None:
             raise HTTPException(status_code=404, detail=f"unknown scan_id: {scan_id}")
-        target = _image_file(path, scan_id, _scan_root_or_400(summary) if summary else None)
+        root = _scan_root_or_400(summary) if summary else None
+        target = _image_file(path, scan_id, root)
         # A row's face boxes are of the frame the scan saw, so a viewer's thumbnail has to be that frame too.
-        box = next((r.crop for r in summary.results if r.rel_path == path), None) if summary else None
+        canonical = target.relative_to(root.resolve()).as_posix() if root is not None else path
+        box = next((r.crop for r in summary.results if r.rel_path == canonical), None) if summary else None
         # An under-18 exposed frame is blurred here, not only by the viewer, so the
         # bytes /thumb sends are never the unblurred frame.
         blur = await asyncio.to_thread(minor_block.blocked, target)
@@ -1639,7 +1645,7 @@ def create_app(
         Non-image files and names that already exist in the target folder are
         reported in ``skipped`` (existing files are never overwritten).
         """
-        root = _root_or_400(default_source, "source", "CURATOR_SOURCE_PATH")
+        root = _root_or_400(default_source, "source", declared.SCAN_ROOT.name)
         target = _resolve_within(root, folder)
         rel = target.relative_to(root.resolve()).as_posix()
         rel = "" if rel == "." else rel
@@ -1723,12 +1729,12 @@ def create_app(
         if req.mode == "move" and not allow_move:
             raise HTTPException(
                 status_code=403,
-                detail='mode "move" is disabled on this server (start with --allow-move / CURATOR_ALLOW_MOVE=1)',
+                detail='mode "move" is disabled on this server (start with --allow-move / ARGUS_CURATOR_ALLOW_MOVE=1)',
             )
         if req.mode == "move" and (active := gate.snapshot()) and active["scan_id"] == summary.scan_id:
             # As with delete: the running scan's next save would put the moved rows back.
             raise HTTPException(status_code=409, detail=_busy_detail(active))
-        root = _root_or_400(default_export, "export", "CURATOR_EXPORT_PATH")
+        root = _root_or_400(default_export, "export", declared.EXPORT_ROOT.name)
         dest = _resolve_within(root, req.dest)
         return summary, req.model_copy(update={"dest": str(dest)})
 
@@ -1737,7 +1743,7 @@ def create_app(
 
         The same checks the hand-off makes when the manifest is sent (which
         makes them again then): the host must be listed in
-        ``CURATOR_CAPTION_ALLOWED_HOSTS``, public or not, and its address must
+        ``ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS``, public or not, and its address must
         pass :func:`argus_cortex.net.check_url`. The detail names the host only,
         never the URL.
         """

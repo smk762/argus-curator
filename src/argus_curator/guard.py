@@ -29,7 +29,6 @@ which also downscales images over 1536 px before sending.
 
 from __future__ import annotations
 
-import os
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -42,28 +41,26 @@ from argus_cortex.moderation import (
     SingGuardClient,
     policy_name,
     rule_letter,  # noqa: F401 - re-exported for the CLI
-    rule_matches,  # noqa: F401 - re-exported
 )
 from argus_cortex.moderation.policies import POLICIES
 from argus_cortex.moderation.policies import policy_text as cortex_policy_text
 
+from argus_curator import declared
 from argus_curator.guard_context import image_context, parse_kinds
 from argus_curator.guard_judge import GuardJudge, is_no_verdict
 from argus_curator.guard_judge import judge as configured_judge
 from argus_curator.imagedata import ImageData
 from argus_curator.models import GuardConfig, GuardPolicy, GuardResult, ImageResult
 from argus_curator.nsfw import is_exposed
-from argus_curator.remote import check_all, env_value, float_env, peer_base, peer_set, url_env_in_use
+from argus_curator.remote import check_all, peer_base, peer_set, positive_number, url_env_in_use
 from argus_curator.runtime import ModelUnavailable
 
-URL_ENV = "ARGUS_CURATOR_SINGGUARD_URL"
+URL_ENV = declared.SINGGUARD_URL.name
 PEER = "singguard"  # then the suite-wide ARGUS_SINGGUARD_URL (argus_cortex.peers)
-TIMEOUT_ENV = "ARGUS_CURATOR_SINGGUARD_TIMEOUT"
-WORKERS_ENV = "ARGUS_CURATOR_SINGGUARD_WORKERS"
-THINKING_ENV = "ARGUS_CURATOR_SINGGUARD_THINKING"
-THINKING_ALLOWED_ENV = "ARGUS_CURATOR_SINGGUARD_THINKING_ALLOWED"
-POLICY_FILE_ENV = "ARGUS_CURATOR_SINGGUARD_POLICY_FILE"
-CONTEXT_ENV = "ARGUS_CURATOR_SINGGUARD_CONTEXT"
+THINKING_ENV = declared.SINGGUARD_THINKING.name
+THINKING_ALLOWED_ENV = declared.SINGGUARD_THINKING_ALLOWED.name
+POLICY_FILE_ENV = declared.SINGGUARD_POLICY_FILE.name
+CONTEXT_ENV = declared.SINGGUARD_CONTEXT.name
 DEFAULT_TIMEOUT = 90.0
 DEFAULT_WORKERS = 2
 
@@ -77,7 +74,6 @@ _POLICY_TEXT: dict[str, str] = {name: text for name in POLICIES if (text := cort
 ADULT_POLICY = _POLICY_TEXT.get("adult")
 ADULT_GRANULAR_POLICY = _POLICY_TEXT.get("adult-granular")
 ADULT_CAUTIOUS_POLICY = _POLICY_TEXT.get("adult-cautious")
-ADULT_CINEMATIC_POLICY = _POLICY_TEXT.get("adult-cinematic")
 
 
 def endpoint() -> str | None:
@@ -111,7 +107,7 @@ def resolve_enabled(cfg: GuardConfig) -> bool:
 
 def default_thinking() -> str:
     """The mode a scan runs in when its request names none (``ARGUS_CURATOR_SINGGUARD_THINKING``)."""
-    mode = env_value(THINKING_ENV) or "cascade"
+    mode = declared.SINGGUARD_THINKING.get() or "cascade"
     if mode not in THINKING_MODES:
         raise ModelUnavailable(f"{THINKING_ENV} must be one of {', '.join(THINKING_MODES)}, got {mode!r}")
     return mode
@@ -135,7 +131,7 @@ def allowed_thinking() -> list[str]:
     among them, so a request that names none is never run in a refused mode.
     """
     default = default_thinking()
-    raw = env_value(THINKING_ALLOWED_ENV)
+    raw = declared.SINGGUARD_THINKING_ALLOWED.get()
     if raw is None:
         return list(THINKING_MODES)
     names = {part.strip() for part in raw.split(",") if part.strip()}
@@ -152,7 +148,7 @@ def allowed_thinking() -> list[str]:
 
 def context_kinds() -> frozenset[str]:
     """The context ``ARGUS_CURATOR_SINGGUARD_CONTEXT`` asks to send with each image (see :mod:`guard_context`)."""
-    raw = env_value(CONTEXT_ENV)
+    raw = declared.SINGGUARD_CONTEXT.get()
     if raw is None:
         return frozenset()
     try:
@@ -171,7 +167,7 @@ def policy(name: GuardPolicy = "default") -> tuple[str, str | None]:
         return name, _POLICY_TEXT[name]
     if name != "default":
         raise ModelUnavailable(f"policy {name!r} has no text in the installed argus-cortex; upgrade argus-cortex")
-    path = os.environ.get(POLICY_FILE_ENV, "").strip()
+    path = declared.SINGGUARD_POLICY_FILE.get()
     if not path:
         return "default", None
     try:
@@ -200,7 +196,7 @@ def describe_policies() -> list[dict[str, str | None]]:
             "builtin"
             if name in _POLICY_TEXT or name != "default"
             else "file"
-            if env_value(POLICY_FILE_ENV)
+            if declared.SINGGUARD_POLICY_FILE.get()
             else "singguard"
         )
         try:
@@ -312,7 +308,12 @@ def client(
         return None
     _recorded, text = policy(name)
     return FallbackClient(
-        url, float_env(TIMEOUT_ENV, DEFAULT_TIMEOUT), mode or default_thinking(), text, on_fall_back, configured_judge()
+        url,
+        positive_number(declared.SINGGUARD_TIMEOUT, DEFAULT_TIMEOUT),
+        mode or default_thinking(),
+        text,
+        on_fall_back,
+        configured_judge(),
     )
 
 
@@ -367,7 +368,7 @@ def check_images(
         {name: client(name, mode="slow", on_fall_back=on_fall_back) for name in names} if mode == "cascade" else {}
     )
     by_rel = {r.rel_path: r for r in results}
-    workers = int(float_env(WORKERS_ENV, DEFAULT_WORKERS))
+    workers = int(positive_number(declared.SINGGUARD_WORKERS, DEFAULT_WORKERS))
     has_data = {rel for rel, _abs, data in items if data is not None}
     pending = sum(1 for r in results if r.rel_path in has_data)
     grand_total = pending * len(names)

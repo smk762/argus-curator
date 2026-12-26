@@ -591,8 +591,7 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Puppet)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
-    waits: list[float] = []
-    monkeypatch.setattr(bodypose, "_sleep", waits.append)
+    monkeypatch.setattr(bodypose, "_sleep", lambda _s: None)
     try:
         yield f"http://127.0.0.1:{httpd.server_address[1]}"
     finally:

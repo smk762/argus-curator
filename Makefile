@@ -2,7 +2,7 @@
 DIST := dist
 UV := uv
 
-.PHONY: help install dev lint fmt test build clean smoke check schema manifest-snapshot docs docs-check
+.PHONY: help install dev lint fmt test build clean smoke check schema manifest-snapshot docs docs-check env-example
 
 help:  ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -23,8 +23,10 @@ fmt:  ## Auto-format with ruff
 	$(UV) run --no-sync ruff format src/ tests/
 	$(UV) run --no-sync ruff check --fix src/ tests/
 
+# pytest processes; TEST_WORKERS=0 runs one, for a debugger
+TEST_WORKERS ?= 4
 test:  ## Run pytest
-	$(UV) run --no-sync pytest --tb=short -q
+	$(UV) run --no-sync pytest --tb=short -q -n $(TEST_WORKERS)
 
 schema:  ## Regenerate the committed wire-contract JSON Schema
 	$(UV) run --no-sync argus-curator schema
@@ -38,6 +40,9 @@ docs:  ## Regenerate docs/cli.md from the Typer app
 docs-check: docs  ## Fail if docs/cli.md is out of date with the CLI
 	git diff --exit-code -- docs/cli.md
 
+env-example:  ## Regenerate .env.example from the settings curator declares
+	$(UV) run --no-sync python -m argus_cortex.settings --env-example argus_curator.declared:SETTINGS
+
 build: clean  ## Build sdist + wheel into dist/
 	$(UV) build
 	@echo ""
@@ -46,13 +51,9 @@ build: clean  ## Build sdist + wheel into dist/
 clean:  ## Remove build artifacts
 	rm -rf $(DIST) build src/*.egg-info src/argus_curator/*.egg-info
 
-smoke: build  ## Build wheel, install in throwaway venv, smoke-test import
-	$(eval TMPVENV := $(shell mktemp -d))
-	$(UV) venv $(TMPVENV)/venv
-	$(UV) pip install --python $(TMPVENV)/venv $(DIST)/*.whl
-	$(TMPVENV)/venv/bin/python -c \
+smoke: build  ## Import the built wheel in an environment uv makes for this run only
+	$(UV) run --isolated --no-project --with $(DIST)/*.whl python -c \
 		"from argus_curator import scan_folder, __version__; print(f'argus-curator {__version__} OK')"
-	rm -rf $(TMPVENV)
 
 check: lint test docs-check build  ## Full local CI: lint + test + docs-check + build
 	@echo ""

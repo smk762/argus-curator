@@ -25,6 +25,9 @@ from argus_cortex.gpu import (
     free_vram_mb,
 )
 from argus_cortex.hashing import sha256_file
+from argus_cortex.settings import Setting
+
+from argus_curator import declared
 
 # The model loaders check downloaded weights with this name.
 sha256 = sha256_file
@@ -52,8 +55,8 @@ class ScanCancelled(RuntimeError):
     """
 
 
-def configured_path(env: str, default_name: str) -> Path:
-    configured = os.environ.get(env, "").strip()
+def configured_path(setting: Setting, default_name: str) -> Path:
+    configured = setting.get()
     return Path(configured).expanduser() if configured else MODEL_DIR / default_name
 
 
@@ -119,7 +122,7 @@ def providers(device: str) -> list[str]:
 # lease then waited on memory it held itself (#189). Every CUDA session curator
 # builds (its own, and InsightFace's) takes these options instead: the arena grows
 # only by what an allocation asks, up to GPU_MEM_LIMIT_ENV per session.
-GPU_MEM_LIMIT_ENV = "ARGUS_CURATOR_GPU_MEM_LIMIT_MB"
+GPU_MEM_LIMIT_ENV = declared.GPU_MEM_LIMIT_MB.name
 DEFAULT_GPU_MEM_LIMIT_MB = 1024
 
 
@@ -128,7 +131,7 @@ def gpu_mem_limit_mb() -> int:
 
     A value that is not a positive whole number falls back to the default.
     """
-    raw = os.environ.get(GPU_MEM_LIMIT_ENV, "").strip()
+    raw = declared.GPU_MEM_LIMIT_MB.get() or ""
     try:
         mb = int(raw)
     except ValueError:
@@ -385,3 +388,33 @@ def softmax(x: np.ndarray, axis: int = -1) -> np.ndarray:
     x = np.asarray(x, dtype=np.float64)
     e = np.exp(x - x.max(axis=axis, keepdims=True))
     return e / e.sum(axis=axis, keepdims=True)
+
+
+def fetch_pinned(url: str, dest: Path, expected_sha256: str, *, timeout: float = 60.0) -> Path:
+    """Download *url* to a unique temp file in *dest*'s directory, verify *expected_sha256*, and replace *dest*."""
+    import tempfile
+    import urllib.request
+    from urllib.parse import urlsplit
+
+    from argus_curator.export_io import process_umask
+
+    if urlsplit(url).scheme not in ("http", "https"):
+        raise ValueError(f"refusing to fetch non-http(s) URL scheme: {url!r}")
+    if dest.is_file() and sha256(dest) == expected_sha256:
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".part")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as f, urllib.request.urlopen(url, timeout=timeout) as resp:  # noqa: S310 - scheme checked above, hash-checked below
+            while chunk := resp.read(1 << 20):
+                f.write(chunk)
+        digest = sha256(tmp)
+        if digest != expected_sha256:
+            raise ModelUnavailable(f"download of {url} does not match the pinned sha256 (got {digest})")
+        tmp.chmod(0o666 & ~process_umask())  # mkstemp's 0600 would keep other users of a shared cache out
+        tmp.replace(dest)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return dest

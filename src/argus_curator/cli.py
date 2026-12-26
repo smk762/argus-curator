@@ -475,7 +475,10 @@ def scan(
     drop_nsfw: bool = Option(
         False,
         "--drop-nsfw",
-        help="Reject images NudeNet reads as exposed (>= 0.2) before scenes, garments and SingGuard",
+        help=(
+            "Reject images NudeNet reads as exposed (fixed >= 0.2 threshold; ignores --nsfw-threshold/--nsfw-label) "
+            "before scenes, garments and SingGuard (needs NudeNet / --nudenet-url)"
+        ),
     ),
     drop_no_face: bool = Option(
         False, "--drop-no-face", help="Reject images with no face before scenes, garments and SingGuard (needs --faces)"
@@ -622,7 +625,7 @@ def scan(
             "--garments": garments,
             "--embeddings": embeddings,
             "--crops": crops or detect_watermarks,
-            "--guard": guard,
+            "--guard/--no-guard": guard is not None,
             "--drop-*": drop_nsfw or drop_no_face or drop_no_age or drop_junk,
             "--profile-fit/--junk-check": profile_fit or junk_check,
             "--xmp": xmp or xmp_sources,
@@ -1001,7 +1004,7 @@ def scan(
         if not guard_mod.configured():
             typer.echo(f"Error: --guard needs a SingGuard server (--singguard-url or {guard_mod.URL_ENV})", err=True)
             raise typer.Exit(1)
-    elif export_req.guard_unsafe or export_req.guard_rules:
+    elif export_req.guard_unsafe or export_req.guard_rules or export_req.guard_policies:
         why = "--no-guard was given" if guard is False else f"no SingGuard server is configured ({guard_mod.URL_ENV})"
         typer.echo(f"Error: SingGuard filters need the SingGuard check, but {why}", err=True)
         raise typer.Exit(1)
@@ -1165,8 +1168,8 @@ def scan(
         from argus_curator.consent import ConsentRefused, face_source_gate
 
         try:
+            gate = face_source_gate(req, summary)
             result = export_selection(summary, req) if dest is not None else None
-            gate = face_source_gate(req, summary) if csv_out else None
         except ConsentRefused as exc:
             typer.echo(f"Error: consent refused: {exc}", err=True)
             raise typer.Exit(2) from exc
@@ -1529,7 +1532,8 @@ def _scan_speech(
             mos_text = f" mos={c.mos.ovrl:.2f}" if c.mos is not None else ""
             lang = ""
             if c.language_mismatch:
-                lang = f" language={c.language}?{c.language_predicted}({c.language_confidence:g})"
+                conf = f"({c.language_confidence:g})" if c.language_confidence is not None else ""
+                lang = f" language={c.language}?{c.language_predicted}{conf}"
             typer.echo(f"  {c.score:.3f} {tag:>5}  {c.rel_path}{snr}{mos_text}{lang}{why}")
 
     ScanStore().save(summary)
@@ -1552,7 +1556,7 @@ def serve(
     ),
     cors: bool = Option(False, "--cors", help="Enable CORS for the localhost dev frontend (:3000)"),
     cors_origin: list[str] = Option(
-        [], "--cors-origin", help="Allowed CORS origin (repeatable; implies CORS; or CURATOR_CORS_ORIGINS)"
+        [], "--cors-origin", help="Allowed CORS origin (repeatable; implies CORS; or ARGUS_CURATOR_CORS_ORIGINS)"
     ),
     cors_any: bool = Option(
         False, "--cors-any", help="Allow ANY origin, credential-less (public demos only; implies CORS)"
@@ -1561,7 +1565,7 @@ def serve(
         [],
         "--trusted-host",
         help="DNS name this server is reached by, whose requests are allowed (repeatable; or "
-        "CURATOR_TRUSTED_HOSTS). IP literals and localhost need none. Any other Host is refused.",
+        "ARGUS_CURATOR_TRUSTED_HOSTS). IP literals and localhost need none. Any other Host is refused.",
     ),
     source_root: str | None = Option(
         None, "--source-root", help="Root that scan/thumb/upload paths resolve under (ARGUS_CURATOR_SCAN_ROOT)"
@@ -1573,7 +1577,7 @@ def serve(
     allow_delete: bool = Option(
         False,
         "--allow-delete",
-        help="Let POST /scan/{id}/delete remove any scanned image (CURATOR_ALLOW_DELETE / CURATOR_DEVMODE; "
+        help="Let POST /scan/{id}/delete remove any scanned image (ARGUS_CURATOR_ALLOW_DELETE / ARGUS_CURATOR_DEVMODE; "
         "default: only under-18 exposed images)",
     ),
     minor_exposed: str | None = Option(None, "--minor-exposed", help=_MINOR_EXPOSED_HELP),
@@ -1598,14 +1602,15 @@ def serve(
     _apply_minor_exposed(minor_exposed)
     from argus_cortex.server import api_token_required, is_loopback_host
 
-    from argus_curator.server.app import API_TOKEN_ENV, create_app
+    from argus_curator import declared
+    from argus_curator.server.app import create_app
 
     # Without the token, the write routes stay open only on a server nothing off this machine can reach by its bind
     # address (cortex ADR-0012, docs/adr/0014).
     loopback = is_loopback_host(host)
-    if not loopback and not api_token_required(API_TOKEN_ENV, open_without_token=True):
+    if not loopback and not api_token_required(declared.API_TOKEN, open_without_token=True):
         typer.echo(
-            f"Warning: binding {host} with {API_TOKEN_ENV} unset: every write route (scan, select, upload, delete, "
+            f"Warning: binding {host} with {declared.API_TOKEN.name} unset: every write route (scan, select, upload, delete, "
             "export) answers 503 until it is set. Callers send it as Authorization: Bearer.",
             err=True,
         )
@@ -1616,8 +1621,8 @@ def serve(
         trusted_hosts=trusted_host or None,
         source_root=source_root,
         export_root=export_root,
-        allow_move=allow_move or None,  # None -> fall back to CURATOR_ALLOW_MOVE
-        allow_delete=allow_delete or None,  # None -> CURATOR_ALLOW_DELETE / CURATOR_DEVMODE
+        allow_move=allow_move or None,  # None -> fall back to ARGUS_CURATOR_ALLOW_MOVE
+        allow_delete=allow_delete or None,  # None -> ARGUS_CURATOR_ALLOW_DELETE / ARGUS_CURATOR_DEVMODE
         open_without_token=loopback,
     )
     uvicorn.run(application, host=host, port=port)
@@ -1643,15 +1648,15 @@ def fairface_convert(
     Download the weights from the FairFace repo (github.com/dchen236/FairFace,
     CC BY 4.0). Needs: pip install argus-curator[fairface-convert]
     """
-    from argus_curator.attributes import AttributesUnavailable
     from argus_curator.fairface import export_onnx, model_path
+    from argus_curator.runtime import ModelUnavailable
 
     if not weights.is_file():
         typer.echo(f"Error: not a file: {weights}", err=True)
         raise typer.Exit(1)
     try:
         written = export_onnx(weights, output or model_path())
-    except AttributesUnavailable as exc:
+    except ModelUnavailable as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc
     typer.echo(f"Wrote FairFace ONNX model -> {written}")
@@ -1669,13 +1674,13 @@ def mivolo_convert(
     Weights: huggingface.co/iitolstykh/mivolo_v2 (Apache-2.0), pinned by commit
     and sha256. Needs: pip install argus-curator[mivolo-convert]
     """
-    from argus_curator.attributes import AttributesUnavailable
     from argus_curator.mivolo import export_onnx, fetch_weights, model_path
+    from argus_curator.runtime import ModelUnavailable
 
     try:
         source = weights or fetch_weights()
         written = export_onnx(source, output or model_path())
-    except AttributesUnavailable as exc:
+    except ModelUnavailable as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc
     typer.echo(f"Wrote MiVOLO ONNX model -> {written}")

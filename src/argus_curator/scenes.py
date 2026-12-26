@@ -28,7 +28,9 @@ import numpy as np
 import structlog
 from PIL import Image
 
+from argus_curator import declared
 from argus_curator._places365_labels import CATEGORIES, OUTDOOR
+from argus_curator.export_io import process_umask
 from argus_curator.imagedata import ImageData, load
 from argus_curator.models import ImageResult, SceneConfig, SceneLabel, SceneTags
 from argus_curator.runtime import (
@@ -48,7 +50,7 @@ from argus_curator.runtime import (
 
 logger = structlog.get_logger()
 
-MODEL_ENV = "ARGUS_CURATOR_PLACES365_MODEL"
+MODEL_ENV = declared.PLACES365_MODEL.name
 DEFAULT_MODEL_NAME = "places365_resnet18.onnx"
 
 # Published PyTorch checkpoints. Upstream serves them over plain HTTP only, so
@@ -73,7 +75,7 @@ _OUTDOOR = np.array(OUTDOOR, dtype=np.float64)
 
 def model_path() -> Path:
     """Where the converted Places365 ONNX model is read from."""
-    return configured_path(MODEL_ENV, DEFAULT_MODEL_NAME)
+    return configured_path(declared.PLACES365_MODEL, DEFAULT_MODEL_NAME)
 
 
 def scenes_available() -> bool:
@@ -186,6 +188,7 @@ def fetch_weights(arch: str) -> Path:
             digest = sha256(tmp)
             if digest != expected:
                 raise ModelUnavailable(f"download of {url} does not match the pinned sha256 (got {digest})")
+            tmp.chmod(0o666 & ~process_umask())  # as runtime.fetch_pinned: mkstemp's 0600 keeps other users out
             tmp.replace(dest)
         except BaseException:
             tmp.unlink(missing_ok=True)

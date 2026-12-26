@@ -25,6 +25,7 @@ import numpy as np
 import structlog
 from PIL import Image
 
+from argus_curator import declared
 from argus_curator.imagedata import ImageData, load
 from argus_curator.models import GARMENT_LABELS, GarmentConfig, GarmentDetection, ImageResult
 from argus_curator.runtime import (
@@ -43,7 +44,7 @@ from argus_curator.runtime import (
 
 logger = structlog.get_logger()
 
-MODEL_ENV = "ARGUS_CURATOR_GARMENTS_MODEL"
+MODEL_ENV = declared.GARMENTS_MODEL.name
 DEFAULT_MODEL_NAME = "yolos_fashionpedia.onnx"
 
 HF_REPO = "valentinafevu/yolos-fashionpedia"
@@ -62,7 +63,7 @@ _EDGE_MARGIN = 0.01
 
 def model_path() -> Path:
     """Where the converted garment-detector ONNX model is read from."""
-    return configured_path(MODEL_ENV, DEFAULT_MODEL_NAME)
+    return configured_path(declared.GARMENTS_MODEL, DEFAULT_MODEL_NAME)
 
 
 def garments_available() -> bool:
@@ -92,6 +93,7 @@ def resize_size(width: int, height: int) -> tuple[int, int]:
         new_w, new_h = size, int(size * height / width)
     else:
         new_w, new_h = int(size * width / height), size
+    new_w, new_h = min(MAX_EDGE, new_w), min(MAX_EDGE, new_h)
     return max(MIN_EDGE, new_w - new_w % 16), max(MIN_EDGE, new_h - new_h % 16)
 
 

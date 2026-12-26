@@ -19,13 +19,12 @@ it counts as set and fails the scan, naming the variable and never the value.
 Peers: ``nudenet``, ``erax``, ``watermark``, ``singguard``, ``puppet``. Read a
 server URL only through :func:`peer_base` / :class:`RemoteService`, never from
 ``os.environ``. ``discover=True`` (asking the suite directory) is not passed
-(docs/adr/0012). ``settings.apply()`` is not called: curator reads no shared
-value straight from ``os.environ``.
+(docs/adr/0012). ``settings.apply()`` is not called: curator reads every value
+through cortex (:mod:`argus_curator.declared`), never from ``os.environ``.
 """
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -35,6 +34,7 @@ import structlog
 from argus_cortex import settings as suite_settings
 from argus_cortex.moderation import ModerationConfigError
 from argus_cortex.peers import PeerRefused, peer_env, peer_url
+from argus_cortex.settings import Setting
 
 from argus_curator.imagedata import ImageData, SourceChanged, load
 from argus_curator.models import ImageResult
@@ -48,20 +48,10 @@ logger = structlog.get_logger()
 MAX_FAILURES_WITHOUT_SUCCESS = 8
 
 
-def env_value(env: str) -> str | None:
-    """*env*'s value, stripped, or ``None`` when it is unset or blank."""
-    return os.environ.get(env, "").strip() or None
-
-
-def env_set(env: str) -> bool:
-    """*env* holds a value. A malformed one still counts, so that it fails the
-    scan loudly instead of silently switching the check off."""
-    return bool(os.environ.get(env, "").strip())
-
-
-def float_env(name: str, default: float) -> float:
+def positive_number(setting: Setting, default: float) -> float:
+    """*setting* as a number above zero; *default* when it holds anything else."""
     try:
-        value = float(os.environ.get(name, ""))
+        value = float(setting.get() or "")
     except ValueError:
         return default
     return value if value > 0 else default
@@ -108,8 +98,8 @@ class RemoteService[C]:
 
     peer: str
     url_env: str
-    timeout_env: str
-    workers_env: str
+    timeout: Setting
+    max_workers: Setting | None  # None: always default_workers
     make_client: Callable[[str, float], C]
     default_timeout: float = 30.0
     default_workers: int = 4
@@ -120,7 +110,7 @@ class RemoteService[C]:
         if base is None:
             return None
         try:
-            return self.make_client(base, float_env(self.timeout_env, self.default_timeout))
+            return self.make_client(base, positive_number(self.timeout, self.default_timeout))
         except ModerationConfigError:
             raise ModelUnavailable(f"{self.env_in_use()} must be an http(s) URL") from None
 
@@ -134,7 +124,9 @@ class RemoteService[C]:
         return url_env_in_use(self.peer, self.url_env)
 
     def workers(self) -> int:
-        return int(float_env(self.workers_env, self.default_workers))
+        if self.max_workers is None:
+            return self.default_workers
+        return int(positive_number(self.max_workers, self.default_workers))
 
 
 def check_all(

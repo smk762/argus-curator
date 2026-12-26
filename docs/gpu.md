@@ -19,7 +19,7 @@ whatever `CURATOR_BIND` says ([API token](http-api.md#api-token)). Read routes
 token. Binding `CURATOR_BIND=0.0.0.0` therefore exposes the dataset's listings
 and image bytes to anyone who can reach the port; that is the [ADR 0014](adr/0014-require-a-service-token-for-write-routes-off-loopback.md)
 trade-off, and the `Host` check still refuses a DNS name that is not in
-`CURATOR_TRUSTED_HOSTS`. Releases
+`ARGUS_CURATOR_TRUSTED_HOSTS`. Releases
 publish both: `ghcr.io/smk762/argus-curator:<version>` (CPU) and
 `:<version>-gpu` / `:latest-gpu`. The GPU image installs `[gpu]`, with the CUDA
 13 and cuDNN 9 libraries as NVIDIA's pip wheels on the python-slim base, so the

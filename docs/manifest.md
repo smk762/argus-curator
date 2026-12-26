@@ -24,7 +24,7 @@ described in [Speech scans](speech.md#the-speech-manifest).
   that URL as a multipart upload (field `manifest`, type
   `application/x-ndjson`), for a one-click curate-then-caption run. The
   response's `captioned` says whether that POST succeeded. An internal host
-  must be listed in `CURATOR_CAPTION_ALLOWED_HOSTS` (see the
+  must be listed in `ARGUS_CURATOR_CAPTION_ALLOWED_HOSTS` (see the
   [HTTP API](http-api.md)).
 
 The file is UTF-8, one row per line, each row a complete JSON object. Rows
