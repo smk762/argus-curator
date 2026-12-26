@@ -10,7 +10,8 @@ services:
     ports:
       # Loopback only unless .env says otherwise: the API writes to and deletes
       # from the mounted dataset. CURATOR_BIND=0.0.0.0 publishes it on the LAN
-      # for a UI or peer on another host (the write-guard still gates writes).
+      # for a UI or peer on another host. Only writes need the token then: anyone who
+      # can reach the port can list the scans and view the images (docs/adr/0014).
       - "${CURATOR_BIND:-127.0.0.1}:${CURATOR_PORT:-8101}:8101"
     # How the suite finds this service (argus-cortex's discovery labels): argus-iris's
     # node agents read them and list curator in the suite directory as peer "curator".
