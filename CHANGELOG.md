@@ -42,8 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that sets `CURATOR_SOURCE_PATH`, `CURATOR_EXPORT_PATH` or `CURATOR_CACHE_DIR` must use the new name**, or
   `docker-compose.yaml`'s own value wins.
 - The guard judge's self-hosted URL check is argus-cortex's `net.is_self_hosted_host` instead of curator's own copy
-  (#327). The accepted hosts are the same, except that a host containing a backslash is now refused. Requires
-  argus-cortex 0.24.
+  (#327). It refuses a few hosts the old one accepted: a percent-encoded or Unicode name, which the HTTP client can
+  turn into a public host, a number too large for an address, and a name with any character but ASCII letters, digits,
+  `.`, `_` and `-`. Write an internationalised local name in its `xn--` form. Requires argus-cortex 0.24.
 - CI calls argus-ci v1.5.0 and runs the tests in four processes (`test-workers: 4`), so a PR waits less for them.
 
 ## [0.28.0] - 2026-12-21
