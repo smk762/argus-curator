@@ -122,7 +122,8 @@ PORT = Setting("CURATOR_PORT", "Host port the API is published on.", default="81
 BIND = Setting(
     "CURATOR_BIND",
     "Host address the port is published on. Loopback by default, since the API writes to and deletes from the\n"
-    "dataset; 0.0.0.0 publishes it on the LAN for a UI or peer on another host.",
+    "dataset; 0.0.0.0 publishes it on the LAN for a UI or peer on another host. Reads need no token: anyone who can\n"
+    "reach the port can then list the scans and view the images.",
     default="127.0.0.1",
     section=_DOCKER,
 )

@@ -51,13 +51,9 @@ build: clean  ## Build sdist + wheel into dist/
 clean:  ## Remove build artifacts
 	rm -rf $(DIST) build src/*.egg-info src/argus_curator/*.egg-info
 
-smoke: build  ## Build wheel, install in throwaway venv, smoke-test import
-	$(eval TMPVENV := $(shell mktemp -d))
-	$(UV) venv $(TMPVENV)/venv
-	$(UV) pip install --python $(TMPVENV)/venv $(DIST)/*.whl
-	$(TMPVENV)/venv/bin/python -c \
+smoke: build  ## Import the built wheel in an environment uv makes for this run only
+	$(UV) run --isolated --no-project --with $(DIST)/*.whl python -c \
 		"from argus_curator import scan_folder, __version__; print(f'argus-curator {__version__} OK')"
-	rm -rf $(TMPVENV)
 
 check: lint test docs-check build  ## Full local CI: lint + test + docs-check + build
 	@echo ""

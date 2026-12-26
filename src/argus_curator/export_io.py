@@ -193,7 +193,7 @@ def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
         shutil.copy2(src, dst)
 
 
-def _umask() -> int:
+def process_umask() -> int:
     """The process umask, never changed to read it: another thread may be creating a file meanwhile."""
     try:
         for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
@@ -222,7 +222,7 @@ def write_text_atomically(path: Path, text: str, *, newline: str | None = None) 
     # write_atomic encodes str to UTF-8 and writes in binary mode ("wb"), so
     # callers passing newline="" (e.g. CSV with explicit \r\n) are never double-translated.
     payload = text if newline in (None, "") else text.replace("\n", newline)
-    write_atomic(path, payload, encoding="utf-8", mode=0o666 & ~_umask())
+    write_atomic(path, payload, encoding="utf-8", mode=0o666 & ~process_umask())
 
 
 # A spreadsheet reads a cell starting with one of these as a formula (or DDE).
