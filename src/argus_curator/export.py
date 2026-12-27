@@ -33,6 +33,7 @@ from argus_curator.export_io import (
     ProgressFn,
     plan_dest_paths,
     refuse_replacing,
+    refuse_replacing_text,
     text_cell,
     transfer_one,
     write_text_atomically,
@@ -94,7 +95,9 @@ def _sidecar_users(results: list[ImageResult]) -> Counter[Path]:
     return users
 
 
-def _write_pseudonymised_sidecar(side: Path, target: Path, provenance: Provenance | None) -> None:
+def _write_pseudonymised_sidecar(
+    side: Path, target: Path, provenance: Provenance | None, mode: ExportMode = "copy"
+) -> None:
     """Write a copy of the ``<stem>.json`` *side* to *target*, its ``provenance`` swapped for *provenance*.
 
     For a consented face set: the source sidecar's provenance names the subject (cortex's
@@ -104,7 +107,8 @@ def _write_pseudonymised_sidecar(side: Path, target: Path, provenance: Provenanc
     a move leaves it where it is rather than carry the name along.
 
     Raises when the sidecar has a provenance and *provenance* is None (the image is not
-    one the hold covers), so the name is never carried; and when *target* is *side*.
+    one the hold covers), so the name is never carried; when *target* is *side*; and, for a
+    move, when *target* is a different file (:func:`refuse_replacing_text`).
     """
     data = json.loads(side.read_text(encoding="utf-8"))
     if isinstance(data, dict) and "provenance" in data:
@@ -113,9 +117,12 @@ def _write_pseudonymised_sidecar(side: Path, target: Path, provenance: Provenanc
         data["provenance"] = provenance.model_dump(mode="json")
     if target.exists() and not target.is_symlink() and os.path.samefile(target, side):
         raise shutil.SameFileError(f"{target} is the source sidecar")
+    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    if mode == "move":
+        refuse_replacing_text(text, target)
     # A predictable temp name is a link someone can plant; the atomic writer
     # refuses to follow one, and replaces a link at *target* rather than writing through it.
-    write_text_atomically(target, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    write_text_atomically(target, text)
 
 
 def _carry_sidecars(
@@ -166,7 +173,7 @@ def _carry_sidecars(
                 # copy2 / move would put the sidecar *inside* it, under a name no consumer looks for.
                 raise IsADirectoryError(f"destination is a directory: {target}")
             if consent is not None and side.suffix.lower() == ".json":
-                _write_pseudonymised_sidecar(side, target, consent.provenance.get(rel_path))
+                _write_pseudonymised_sidecar(side, target, consent.provenance.get(rel_path), mode)
             else:
                 if mode == "move":
                     refuse_replacing(side, target)  # a shared one goes by copy, which would replace it

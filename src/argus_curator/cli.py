@@ -1207,7 +1207,7 @@ def scan(
     typer.echo(f"\nDone. scan_id={summary.scan_id}")
 
 
-def _echo_conflicts(result: ExportResult, limit: int = 20) -> None:
+def _echo_conflicts(result: ExportResult) -> None:
     """Name the files a move left behind rather than replace a different one at the destination."""
     if not result.conflicts:
         return
@@ -1216,10 +1216,8 @@ def _echo_conflicts(result: ExportResult, limit: int = 20) -> None:
         f"{result.dest}. Both were kept.",
         err=True,
     )
-    for conflict in result.conflicts[:limit]:
+    for conflict in result.conflicts:
         typer.echo(f"  {conflict.source} stayed in the source; kept {conflict.kept}", err=True)
-    if (more := len(result.conflicts) - limit) > 0:
-        typer.echo(f"  ... and {more} more", err=True)
 
 
 def _read_run_stats(run_stats: Path | None) -> dict | None:

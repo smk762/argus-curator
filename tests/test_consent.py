@@ -390,6 +390,26 @@ def test_consent_subject_name_appears_nowhere_in_the_export(
     assert not (dest / "a0.json").is_symlink()
 
 
+def test_a_consented_move_never_replaces_a_different_json(faces_stub: dict, consent_set: Path, tmp_path: Path) -> None:
+    """The consented copy is written, not moved, and is held to the move's rule all the same."""
+    (consent_set / "a0.json").write_text(json.dumps({"caption": "second"}))
+    dest = tmp_path / "out"
+    dest.mkdir()
+    (dest / "a0.json").write_text('{"caption": "first, the only copy"}')
+    req = _req(dest).model_copy(update={"mode": "move", "carry_sidecars": True})
+    result = export_selection(_scan(consent_set), req)
+
+    assert "a0.png" in result.exported_paths and result.sidecars_failed == 1
+    assert [(c.source, c.kept) for c in result.conflicts] == [("a0.json", "a0.json")]
+    assert json.loads((dest / "a0.json").read_text()) == {"caption": "first, the only copy"}
+
+    # What it would have written is not a conflict, so the same export can run again.
+    side, target = consent_set / "a0.json", tmp_path / "again.json"
+    for _ in range(2):
+        _write_pseudonymised_sidecar(side, target, None, "move")
+    assert json.loads(target.read_text()) == {"caption": "second"}
+
+
 def test_a_pseudonymised_sidecar_never_writes_through_a_planted_temp_link(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

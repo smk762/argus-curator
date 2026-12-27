@@ -53,7 +53,8 @@ with `carry_sidecars` keeps its captions in reach.
 example the cull session that produced the keep set. It is written
 pretty-printed to `<dest>/run_stats.json`, beside the manifest, whenever the
 export produced a destination folder: at least one file was transferred, or
-`write_manifest` is on. `ExportResult.run_stats_path` names the file, or is
+`write_manifest` is on (but not when a move was refused in full).
+`ExportResult.run_stats_path` names the file, or is
 null when nothing was written. The serialised JSON is capped at 5 MB; a larger
 body is refused with 422.
 

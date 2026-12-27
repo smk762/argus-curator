@@ -160,6 +160,12 @@ def refuse_replacing(src: Path, dst: Path) -> None:
         raise MoveConflict(dst)
 
 
+def refuse_replacing_text(text: str, dst: Path) -> None:
+    """:func:`refuse_replacing` for a file a move writes rather than moves: *text*, about to go to *dst*."""
+    if dst.is_file() and not dst.is_symlink() and dst.read_bytes() != text.encode("utf-8"):
+        raise MoveConflict(dst)
+
+
 def _move_file(src: Path, dst: Path) -> None:
     """Move *src* to *dst*; one that fails leaves nothing new at *dst*.
 
