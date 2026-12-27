@@ -10,12 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - A streamed scan saves an under-18 exposure before the chunk that names it goes out, so `/image` and `/thumb` already
-  block the frame when a client hears of it. If the save fails, the row stays back until the final result.
+  block the frame when a client hears of it. If the save fails, the row goes out without any check's
+  reading until the final result.
 
 ### Fixed
 
 - A move export no longer replaces a different file already at the destination, which could be the only copy of an
-  image moved there earlier. That file is skipped and stays in the source, as does a carried sidecar in the same case.
+  image moved there earlier. That file is skipped and stays in the source, as does a carried sidecar in the same case,
+  and a speech clip whose name already has a different transcript there.
 - Garment detection keeps the long edge of a very thin image at the model's cap, instead of shrinking it with the
   rounded short edge.
 

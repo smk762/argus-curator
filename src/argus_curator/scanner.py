@@ -102,6 +102,19 @@ def _emit_chunk(chunk: ChunkFn | None, payload: dict[str, Any]) -> None:
         chunk(payload)
 
 
+# What a held row still says: the file and its phase 1 scores, nothing any check read.
+_HELD_FIELDS = ("rel_path", "abs_path", "score", "passed", "sharpness", "artifact_score", "width", "height", "phash")
+
+
+def _held_row(row: ImageResult) -> ImageResult:
+    """*row* as if no check had reported, for a client that must not hear of its exposure yet.
+
+    Sent rather than left out: a viewer may already hold a score from before the age was
+    read, and would unblur on it. A row with no score replaces that and is kept blurred.
+    """
+    return ImageResult(**{name: getattr(row, name) for name in _HELD_FIELDS})
+
+
 def requested_checks(faces: FaceConfig, nsfw: NsfwConfig, guard: GuardConfig) -> list[str]:
     """The checks this scan will run, in the order a scan runs them."""
     from argus_curator import guard as guard_mod
@@ -819,8 +832,9 @@ def scan_items(
             returned=len(rows),
         )
 
-    # Rows whose under-18 exposure a saved snapshot holds: /thumb and /image block from those alone.
-    blocked_on_disk: set[str] = set()
+    # Rows whose under-18 exposure a saved snapshot holds, each with whether the server's own
+    # rule blocked it there: /thumb and /image block from the saved scans alone.
+    blocked_on_disk: set[tuple[str, bool]] = set()
 
     def maybe_save(*, force: bool = False) -> bool:
         """Save a snapshot unless one landed in the last 2 s; whether one landed now."""
@@ -879,16 +893,18 @@ def scan_items(
             # resolves the scan from the store: it must know the scan by then. It
             # must know an under-18 exposure too, so a new one is saved at once. Read
             # after the payload, which can then hold no exposure this misses, and by
-            # the wider rule: the server's own may be ``overlap``.
-            exposed = {row.rel_path for row in batch if minor_exposed(visible(row), "frame")}
+            # the wider rule. The server's own may be ``overlap``, which can come to
+            # block a row later than ``frame`` does: that counts as new as well.
+            exposed = {
+                (row.rel_path, minor_exposed(visible(row))) for row in batch if minor_exposed(visible(row), "frame")
+            }
             if maybe_save(force=force or phase_done or not exposed <= blocked_on_disk):
                 blocked_on_disk.update(exposed)
-            elif save is not None and (unsaved := exposed - blocked_on_disk):
-                # The save failed, so the server would still serve these. The whole row stays
-                # back (its faces, rating and reject reason name the exposure too), which keeps
-                # the frame held in a viewer until the final result.
+            elif save is not None and (unsaved := {rel for rel, _ in exposed - blocked_on_disk}):
+                # The save failed, so the server would still serve these.
                 payload["results"] = [
-                    sent for row, sent in zip(batch, payload["results"], strict=True) if row.rel_path not in unsaved
+                    _held_row(row).model_dump(mode="json") if row.rel_path in unsaved else sent
+                    for row, sent in zip(batch, payload["results"], strict=True)
                 ]
             _emit_chunk(chunk, payload)
 
