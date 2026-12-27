@@ -153,12 +153,18 @@ def refuse_replacing(src: Path, dst: Path) -> None:
     """Raise :class:`MoveConflict` when a move of *src* would replace a different file at *dst*.
 
     An earlier move left no source behind, so that file may be the only copy.
-    A link at *dst*, or a file with the same bytes, may be replaced.
+    A link at *dst*, or a distinct regular file with the same bytes, may be replaced.
     """
     filecmp.clear_cache()  # it answers by path, size and mtime, so an old "same" could cover new bytes
     if dst.is_symlink() or not dst.exists():
         return
-    if not dst.is_file() or not filecmp.cmp(src, dst, shallow=False):
+    src_stat, dst_stat = os.lstat(src), os.lstat(dst)
+    if (
+        not stat.S_ISREG(dst_stat.st_mode)
+        or not stat.S_ISREG(src_stat.st_mode)
+        or os.path.samestat(src_stat, dst_stat)
+        or not filecmp.cmp(src, dst, shallow=False)
+    ):
         raise MoveConflict(dst)
 
 

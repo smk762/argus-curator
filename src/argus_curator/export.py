@@ -31,6 +31,7 @@ from argus_curator.export_io import (
     RUN_STATS_NAME,
     MoveConflict,
     ProgressFn,
+    _same_entry,
     plan_dest_paths,
     refuse_replacing,
     refuse_replacing_text,
@@ -134,13 +135,13 @@ def _refuse_split_move(src: Path, dst: Path, rel_path: str, carry: bool, consent
     the export (``caption_url``), which writes ``<stem>.txt`` without looking.
     """
     refuse_replacing(src, dst)
+    if dst.is_symlink() and _same_entry(src, dst):
+        return  # moved onto itself, which transfer_one answers
     for name in _SIDECAR_NAMES:
         side, target = name(src), name(dst)
         if target.is_symlink() or not target.is_file():
             continue
-        if side.exists() and os.path.samefile(side, target):
-            continue  # moved onto itself, which transfer_one answers
-        if not carry or not side.is_file():
+        if not carry or not side.is_file() or os.path.samefile(side, target):
             raise MoveConflict(target)
         if consent is None or side.suffix.lower() != ".json":
             refuse_replacing(side, target)

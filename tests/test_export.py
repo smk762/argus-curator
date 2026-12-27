@@ -13,7 +13,7 @@ import pytest
 
 from argus_curator import scan_folder
 from argus_curator.export import export_selection
-from argus_curator.export_io import plan_dest_paths, transfer_one, write_text_atomically
+from argus_curator.export_io import MoveConflict, plan_dest_paths, refuse_replacing, transfer_one, write_text_atomically
 from argus_curator.models import MANIFEST_VERSION, ExportRequest, ExportResult, ImageResult
 from argus_curator.selection import decide_selection
 
@@ -338,6 +338,86 @@ def test_a_second_move_keeps_the_first_moves_image(dataset: Path, tmp_path: Path
     assert second.manifest_path is None and (dest / "manifest.jsonl").read_text() == manifest
     assert {rel: (dest / rel).read_bytes() for rel in before} == before
     assert all((other / rel).is_file() for rel in before)
+
+
+def test_refuse_replacing_rejects_a_symlink_or_same_file_even_when_bytes_match(tmp_path: Path) -> None:
+    """A symlink source (to dst or to an identical file) or hardlink must never pass the same-bytes check."""
+    a, b, c = tmp_path / "a", tmp_path / "b", tmp_path / "c"
+    for folder in (a, b, c):
+        folder.mkdir()
+    dst = a / "x.png"
+    dst.write_bytes(b"only copy")
+
+    # Symlink pointing straight at dst (absolute and relative): os.replace would turn dst into a self-link.
+    link_to_dst = b / "to_dst.png"
+    link_to_dst.symlink_to(dst)
+    with pytest.raises(MoveConflict) as exc_info:
+        refuse_replacing(link_to_dst, dst)
+    assert exc_info.value.kept == dst
+
+    rel_link = b / "rel_to_dst.png"
+    rel_link.symlink_to(Path("..") / "a" / "x.png")
+    with pytest.raises(MoveConflict):
+        refuse_replacing(rel_link, dst)
+
+    # Symlink pointing at another file with the exact same bytes: replacing dst with a link would lose dst's copy.
+    twin = c / "x.png"
+    twin.write_bytes(b"only copy")
+    link_to_twin = b / "to_twin.png"
+    link_to_twin.symlink_to(twin)
+    with pytest.raises(MoveConflict):
+        refuse_replacing(link_to_twin, dst)
+    with pytest.raises(MoveConflict):
+        transfer_one(link_to_twin, dst, "move")
+    assert not dst.is_symlink() and dst.read_bytes() == b"only copy"
+    assert link_to_twin.is_symlink()
+
+    # Same file / hardlink to dst: not two independent regular files.
+    with pytest.raises(MoveConflict):
+        refuse_replacing(dst, dst)
+    hard = b / "hard.png"
+    os.link(dst, hard)
+    with pytest.raises(MoveConflict):
+        refuse_replacing(hard, dst)
+
+
+def test_move_export_of_a_symlink_source_keeps_the_destinations_only_copy_and_manifest(
+    dataset: Path, tmp_path: Path
+) -> None:
+    """A move export whose scanned sources became links (to dest or a same-bytes twin) is refused as a conflict."""
+    other = tmp_path / "other"
+    twin_root = tmp_path / "twin"
+    shutil.copytree(dataset, other)
+    shutil.copytree(dataset, twin_root)
+    dest = tmp_path / "out"
+
+    first_summary = scan_folder(dataset)
+    first = export_selection(
+        first_summary,
+        ExportRequest(scan_id=first_summary.scan_id, dest=str(dest), mode="move", min_score=0.0),
+    )
+    assert first.copied >= 2
+    before = {rel: (dest / rel).read_bytes() for rel in first.exported_paths}
+    manifest = (dest / "manifest.jsonl").read_text()
+
+    second_summary = scan_folder(other)
+    for idx, rel in enumerate(first.exported_paths):
+        src_path = other / rel
+        src_path.unlink()
+        # Cover both a link pointing straight at dest's only copy and a link to a same-bytes twin.
+        src_path.symlink_to((dest / rel) if idx % 2 == 0 else (twin_root / rel))
+
+    moved: list[str] = []
+    second = export_selection(
+        second_summary,
+        ExportRequest(scan_id=second_summary.scan_id, dest=str(dest), mode="move", min_score=0.0),
+        moved=moved,
+    )
+    assert second.copied == 0 and second.skipped == len(before) and moved == []
+    assert {(c.source, c.kept) for c in second.conflicts} == {(rel, rel) for rel in before}
+    assert second.manifest_path is None and (dest / "manifest.jsonl").read_text() == manifest
+    for rel, data in before.items():
+        assert not (dest / rel).is_symlink() and (dest / rel).read_bytes() == data
 
 
 # ---------------------------------------------------------------------------
