@@ -201,6 +201,87 @@ def test_a_failed_first_save_is_tried_again_at_the_next_chunk(tmp_path: Path) ->
     assert known[:2] == [False, True]
 
 
+def _scan_exposed_minors(monkeypatch: pytest.MonkeyPatch, save, chunk) -> ScanSummary:  # noqa: ANN001
+    """Scan frames that all read as under-18 exposed: ages land first, then a score per frame."""
+    import threading
+
+    from argus_cortex.moderation import NsfwResult
+
+    from argus_curator import faces as faces_mod
+    from argus_curator import nsfw as nsfw_mod
+    from argus_curator.models import FaceAttributes, FaceDetection, NsfwConfig
+
+    aged = threading.Event()
+
+    def fake_faces(results, items, cfg, progress=None, on_done=None):  # noqa: ANN001, ANN202
+        for i, r in enumerate(results):
+            young = FaceAttributes(age_years=9.0, age_source="mivolo")
+            r.faces = [FaceDetection(bbox=[0, 0, 9, 9], det_score=0.9, primary=True, attributes=young)]
+            on_done(r, i + 1, len(results))
+        aged.set()
+        return faces_mod.DetectedFaces([], [], [])
+
+    def fake_nsfw(results, items, cfg, progress=None, on_done=None):  # noqa: ANN001, ANN202
+        assert aged.wait(10)
+        for i, r in enumerate(results):
+            r.nsfw = NsfwResult(exposed_score=0.9, labels={"FEMALE_BREAST_EXPOSED": 0.9})
+            on_done(r, i + 1, len(results))
+        return True
+
+    monkeypatch.setattr(faces_mod, "detect_faces", fake_faces)
+    monkeypatch.setattr(nsfw_mod, "check_images", fake_nsfw)
+    monkeypatch.setattr(nsfw_mod, "resolve_enabled", lambda cfg: True)
+    return scan_items(
+        _noise_items(CHUNK_SIZE * 2 + 1),
+        TargetProfile(),
+        ScanConfig(cluster_distance=-1),
+        FaceConfig(enabled=True),
+        nsfw_cfg=NsfwConfig(),
+        scan_id="s",
+        save=save,
+        chunk=chunk,
+    )
+
+
+def _exposed(rows: list[dict]) -> set[str]:
+    from argus_curator.models import ImageResult
+    from argus_curator.selection import minor_exposed
+
+    return {r["rel_path"] for r in rows if minor_exposed(ImageResult.model_validate(r), "frame")}
+
+
+def test_an_under_18_exposure_is_saved_before_its_chunk_goes_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """/image and /thumb block from the saved scan, so a client never hears of an exposure they still serve."""
+    store = ScanStore(tmp_path / "cache")
+    named: set[str] = set()
+    early: set[str] = set()
+
+    def on_chunk(payload: dict) -> None:
+        exposed = _exposed(payload["results"])
+        saved = store.load("s")
+        on_disk = _exposed([r.model_dump(mode="json") for r in saved.results]) if saved is not None else set()
+        early.update(exposed - on_disk)  # not asserted here: the scan logs what a sink raises and goes on
+        named.update(exposed)
+
+    summary = _scan_exposed_minors(monkeypatch, store.save, on_chunk)
+    assert named == {r.rel_path for r in summary.results}
+    assert early == set()
+
+
+def test_an_under_18_exposure_that_could_not_be_saved_goes_out_unscored(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No score keeps the frame held in a viewer; the returned summary still has the verdict."""
+
+    def broken(summary: ScanSummary) -> None:
+        raise OSError("cache full")
+
+    sent: list[dict] = []
+    summary = _scan_exposed_minors(monkeypatch, broken, lambda payload: sent.extend(payload["results"]))
+    assert sent and _exposed(sent) == set()
+    assert len(_exposed([r.model_dump(mode="json") for r in summary.results])) == len(summary.results)
+
+
 def test_faces_and_nsfw_run_side_by_side_and_chunks_say_what_is_still_ahead(
     dataset: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

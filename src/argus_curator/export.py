@@ -127,10 +127,11 @@ def _carry_sidecars(
 
     Same mode and the same overwrite semantics as the image (:func:`transfer_one`):
     an existing destination sidecar is replaced, as an existing destination
-    image would be. The exception is ``mode="symlink"``: sidecars are *copied*,
-    because downstream tools (argus-lens captioning) write ``<stem>.txt`` /
-    ``.json`` beside the exported image, and through a link that write would
-    land in the source library. Called only after the image landed; a sidecar that fails is
+    image would be, and a move likewise never replaces one that differs. The
+    exception is ``mode="symlink"``: sidecars are *copied*, because downstream
+    tools (argus-lens captioning) write ``<stem>.txt`` / ``.json`` beside the
+    exported image, and through a link that write would land in the source
+    library. Called only after the image landed; a sidecar that fails is
     logged and counted, never undoing the image.
 
     *waiting* counts the images that still need each sidecar where it is (see

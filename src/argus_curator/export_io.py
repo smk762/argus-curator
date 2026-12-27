@@ -9,6 +9,7 @@ and the names of the export's own files. It imports neither ``export`` nor
 
 from __future__ import annotations
 
+import filecmp
 import hashlib
 import os
 import secrets
@@ -138,6 +139,12 @@ def _same_entry(a: Path, b: Path) -> bool:
 
 
 def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
+    """Put *src* at *dst* by *mode*, never deleting the source it was to copy or link.
+
+    ``copy`` and ``symlink`` replace a file already at *dst*. ``move`` replaces only a
+    link or a file with the same bytes, and raises :class:`FileExistsError` for any other:
+    an earlier move left no source behind, so that file may be the only copy.
+    """
     dst.parent.mkdir(parents=True, exist_ok=True)
     # A source that is itself a link may be dst (dest == source folder, or a parent
     # symlink): unlinking dst would delete it. Left alone, copy2 refuses it as the
@@ -161,6 +168,8 @@ def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
             # src is a link to the file at dst (a symlink export moved back into its
             # source): renaming it over dst would replace the data with a link to itself.
             raise shutil.SameFileError(f"{dst} is the source file")
+        elif dst.is_file() and not filecmp.cmp(src, dst, shallow=False):
+            raise FileExistsError(f"{dst} already holds a different file; a move never replaces one")
         if target is not None:
             # Renaming the link keeps its text, and a relative target would then
             # resolve against dst's folder and dangle. Link dst to the resolved

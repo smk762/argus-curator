@@ -27,6 +27,7 @@ from argus_curator.models import (
     VOICE_CONSENT_MAX_DISTANCE,
     ClipResult,
     ExportRequest,
+    ExportResult,
     ScanSummary,
     SpeechConfig,
     SpeechManifestRow,
@@ -606,6 +607,25 @@ def test_move_rows_read_from_the_destination(tmp_path: Path) -> None:
     for r in rows:
         assert r.abs_path == r.exported_abs_path and Path(r.abs_path).is_file()
         assert not (tmp_path / "src" / r.rel_path).exists()
+
+
+def test_a_second_move_keeps_the_first_moves_clip_and_transcript(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+
+    def move(folder: Path) -> ExportResult:
+        summary = _scan(_corpus(folder, SPEAKERS[:1]))
+        for wav in folder.rglob("*.wav"):
+            wav.write_bytes(wav.read_bytes() + folder.name.encode())  # each corpus has its own bytes
+        return export_speech(summary, ExportRequest(scan_id=summary.scan_id, dest=str(out), mode="move", speech=CORPUS))
+
+    assert move(tmp_path / "one").copied == CLIPS_PER_SPEAKER
+    for txt in out.rglob("*.txt"):
+        txt.write_text("edited after the first move\n", encoding="utf-8")
+    before = {p: p.read_bytes() for p in out.rglob("*") if p.suffix in (".wav", ".txt")}
+    result = move(tmp_path / "two")
+    assert result.copied == 0 and result.skipped == CLIPS_PER_SPEAKER
+    assert {p: p.read_bytes() for p in out.rglob("*") if p.suffix in (".wav", ".txt")} == before
+    assert len(list((tmp_path / "two").rglob("*.wav"))) == CLIPS_PER_SPEAKER
 
 
 def test_a_failed_transfer_has_no_row_and_leaves_no_transcript(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- A streamed scan saves an under-18 exposure before the chunk that names it goes out, so `/image` and `/thumb` already
+  block the frame when a client hears of it. If the save fails, the row goes out with no NSFW score until the final
+  result.
+
+### Fixed
+
+- A move export no longer replaces a different file already at the destination, which could be the only copy of an
+  image moved there earlier. That file is skipped and stays in the source, as does a carried sidecar in the same case.
+- Garment detection keeps the long edge of a very thin image at the model's cap, instead of shrinking it with the
+  rounded short edge.
+
 ## [0.29.0] - 2026-12-26
 
 **Upgrading, in short:** the `CURATOR_*` variables are now `ARGUS_CURATOR_*`. The old names still work, except in a

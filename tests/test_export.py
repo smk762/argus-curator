@@ -14,7 +14,7 @@ import pytest
 from argus_curator import scan_folder
 from argus_curator.export import export_selection
 from argus_curator.export_io import plan_dest_paths, transfer_one, write_text_atomically
-from argus_curator.models import MANIFEST_VERSION, ExportRequest, ImageResult
+from argus_curator.models import MANIFEST_VERSION, ExportRequest, ExportResult, ImageResult
 from argus_curator.selection import decide_selection
 
 
@@ -269,6 +269,55 @@ def test_moving_a_link_back_onto_its_own_target_keeps_the_data(tmp_path: Path) -
         transfer_one(b / "x.png", a / "x.png", "move")
     assert not (a / "x.png").is_symlink() and (a / "x.png").read_bytes() == b"png"
     assert (b / "x.png").is_symlink()
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_a_move_never_replaces_a_different_file(tmp_path: Path, linked: bool) -> None:
+    """The file at dst may be the only copy of an earlier move, so it and the source both stay."""
+    src, dst = tmp_path / "src.png", tmp_path / "out" / "x.png"
+    dst.parent.mkdir()
+    dst.write_bytes(b"first")
+    if linked:
+        (tmp_path / "real.png").write_bytes(b"other")
+        src.symlink_to("real.png")
+    else:
+        src.write_bytes(b"other")  # the same size: only the bytes tell them apart
+    with pytest.raises(FileExistsError):
+        transfer_one(src, dst, "move")
+    assert dst.read_bytes() == b"first" and src.read_bytes() == b"other"
+
+
+def test_a_move_replaces_the_same_bytes_and_a_copy_replaces_anything(tmp_path: Path) -> None:
+    src, dst = tmp_path / "src.png", tmp_path / "x.png"
+    src.write_bytes(b"same")
+    dst.write_bytes(b"old")
+    transfer_one(src, dst, "copy")
+    assert dst.read_bytes() == b"same" and src.exists()
+    transfer_one(src, dst, "move")
+    assert dst.read_bytes() == b"same" and not src.exists()
+
+
+def test_a_second_move_keeps_the_first_moves_image(dataset: Path, tmp_path: Path) -> None:
+    """Two scans whose files share a name, moved into one folder: the second is skipped, not written over the first."""
+    other = tmp_path / "other"
+    shutil.copytree(dataset, other)
+    for image in other.rglob("*.*"):
+        if image.is_file():
+            image.write_bytes(image.read_bytes() + b"\0")  # still the same picture, no longer the same file
+    dest = tmp_path / "out"
+
+    def move(folder: Path) -> tuple[ExportResult, list[str]]:
+        summary, moved = scan_folder(folder), []
+        req = ExportRequest(scan_id=summary.scan_id, dest=str(dest), mode="move", min_score=0.0)
+        return export_selection(summary, req, moved=moved), moved
+
+    first, _ = move(dataset)
+    assert first.copied >= 1
+    before = {rel: (dest / rel).read_bytes() for rel in first.exported_paths}
+    second, moved = move(other)
+    assert second.copied == 0 and second.skipped == len(before) and moved == []
+    assert {rel: (dest / rel).read_bytes() for rel in before} == before
+    assert all((other / rel).is_file() for rel in before)
 
 
 # ---------------------------------------------------------------------------

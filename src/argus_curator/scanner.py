@@ -671,6 +671,7 @@ def scan_items(
     from argus_curator import erax as erax_mod
     from argus_curator import guard as guard_mod
     from argus_curator import nsfw as nsfw_mod
+    from argus_curator.selection import minor_exposed
 
     profile = TargetProfile.model_validate(profile)  # a cortex speech profile is refused before scoring
 
@@ -818,20 +819,27 @@ def scan_items(
             returned=len(rows),
         )
 
-    def maybe_save(*, force: bool = False) -> None:
+    # Rows whose under-18 exposure a saved snapshot holds: /thumb and /image block from those alone.
+    blocked_on_disk: set[str] = set()
+
+    def maybe_save(*, force: bool = False) -> bool:
+        """Save a snapshot unless one landed in the last 2 s; whether one landed now."""
         nonlocal saved_at
         if save is None:
-            return
+            return False
         now = time.monotonic()
         if not force and saved_at and now - saved_at < 2:
-            return
+            return False
         summary = snapshot()
         # Marked only once it lands: until a save does, the next chunk tries again first.
         try:
             save(summary)
-            saved_at = now
         except Exception as exc:
+            saved_at = 0.0
             logger.warning("scan_snapshot_save_failed", scan_id=scan_id, error=str(exc))
+            return False
+        saved_at = now
+        return True
 
     def finish(check: str) -> None:
         with lock:
@@ -846,7 +854,7 @@ def scan_items(
         finished: str | None = None,
         force: bool = False,
     ) -> None:
-        """Hand *batch* to the chunk sink and save a snapshot. *finished* names
+        """Save a snapshot and hand *batch* to the chunk sink. *finished* names
         a check this batch completes, marked before the payload is built so the
         chunk that carries the last result no longer lists it as pending."""
         check_cancelled()
@@ -868,13 +876,20 @@ def scan_items(
                 "face_clusters": [cluster.model_dump(mode="json") for cluster in face_clusters],
             }
             # A viewer asks for thumbnails as soon as it has a row, and /thumb
-            # resolves the scan from the store: it must know the scan by then.
-            first = not saved_at
-            if first:
-                maybe_save()
+            # resolves the scan from the store: it must know the scan by then. It
+            # must know an under-18 exposure too, so a new one is saved at once. Read
+            # after the payload, which can then hold no exposure this misses, and by
+            # the wider rule: the server's own may be ``overlap``.
+            exposed = {row.rel_path for row in batch if minor_exposed(visible(row), "frame")}
+            if maybe_save(force=force or phase_done or not exposed <= blocked_on_disk):
+                blocked_on_disk.update(exposed)
+            elif save is not None and (unsaved := exposed - blocked_on_disk):
+                # The save failed, so the server would still serve these: they go out
+                # with no score, which keeps the frame held, until the final result.
+                for sent in payload["results"]:
+                    if sent["rel_path"] in unsaved:
+                        sent["nsfw"] = None
             _emit_chunk(chunk, payload)
-            if not first:
-                maybe_save(force=force or phase_done)
 
     # Phase 1: per-image scoring. Batches land in the grid while later phases run.
     emit("scoring", 0, total)
