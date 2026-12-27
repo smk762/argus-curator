@@ -144,6 +144,7 @@ def refuse_replacing(src: Path, dst: Path) -> None:
     An earlier move left no source behind, so that file may be the only copy.
     A link at *dst*, or a file with the same bytes, may be replaced.
     """
+    filecmp.clear_cache()  # it answers by path, size and mtime, so an old "same" could cover new bytes
     if dst.is_file() and not dst.is_symlink() and not filecmp.cmp(src, dst, shallow=False):
         raise FileExistsError(f"{dst} already holds a different file; a move never replaces one")
 

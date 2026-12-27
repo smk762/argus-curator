@@ -287,6 +287,21 @@ def test_a_move_never_replaces_a_different_file(tmp_path: Path, linked: bool) ->
     assert dst.read_bytes() == b"first" and src.read_bytes() == b"other"
 
 
+def test_a_move_compares_the_bytes_there_now(tmp_path: Path) -> None:
+    """filecmp remembers an answer by path, size and mtime; new bytes under the same three must still be refused."""
+    src, dst = tmp_path / "src.png", tmp_path / "x.png"
+    for path in (src, dst):
+        path.write_bytes(b"same")
+        os.utime(path, (1, 1))
+    transfer_one(src, dst, "move")
+    src.write_bytes(b"diff")
+    os.utime(src, (1, 1))
+    os.utime(dst, (1, 1))
+    with pytest.raises(FileExistsError):
+        transfer_one(src, dst, "move")
+    assert dst.read_bytes() == b"same" and src.read_bytes() == b"diff"
+
+
 def test_a_move_replaces_the_same_bytes_and_a_copy_replaces_anything(tmp_path: Path) -> None:
     src, dst = tmp_path / "src.png", tmp_path / "x.png"
     src.write_bytes(b"same")
