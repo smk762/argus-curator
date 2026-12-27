@@ -1637,10 +1637,12 @@ class ScanSummary(BaseModel):
     def _failed_nudity_checks(self) -> ScanSummary:
         # Here, not in the check, so a scan stored before the rule used it gets it too.
         # A rejected frame is not sent, so its missing reading is no failure.
-        if self.nsfw_config.enabled:
-            for row in self.results:
-                if row.passed and row.nsfw is None:
-                    row.nudenet_failed = True
+        # When NudeNet did not run, an under-18 frame still fails closed; adults stay usable.
+        from argus_curator.selection import has_minor_age
+
+        for row in self.results:
+            if row.passed and row.nsfw is None and (self.nsfw_config.enabled or has_minor_age(row)):
+                row.nudenet_failed = True
         return self
 
 
