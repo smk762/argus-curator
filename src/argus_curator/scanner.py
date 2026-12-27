@@ -684,7 +684,7 @@ def scan_items(
     from argus_curator import erax as erax_mod
     from argus_curator import guard as guard_mod
     from argus_curator import nsfw as nsfw_mod
-    from argus_curator.selection import minor_exposed
+    from argus_curator.selection import minor_withheld
 
     profile = TargetProfile.model_validate(profile)  # a cortex speech profile is refused before scoring
 
@@ -891,12 +891,12 @@ def scan_items(
             }
             # A viewer asks for thumbnails as soon as it has a row, and /thumb
             # resolves the scan from the store: it must know the scan by then. It
-            # must know an under-18 exposure too, so a new one is saved at once. Read
-            # after the payload, which can then hold no exposure this misses, and by
+            # must know an under-18 exposure (or failed nudity check) too, so a new one
+            # is saved at once. Read after the payload, which can then hold no exposure this misses, and by
             # the wider rule. The server's own may be ``overlap``, which can come to
             # block a row later than ``frame`` does: that counts as new as well.
             exposed = {
-                (row.rel_path, minor_exposed(visible(row))) for row in batch if minor_exposed(visible(row), "frame")
+                (row.rel_path, minor_withheld(visible(row))) for row in batch if minor_withheld(visible(row), "frame")
             }
             if maybe_save(force=force or phase_done or not exposed <= blocked_on_disk):
                 blocked_on_disk.update(exposed)
@@ -1036,6 +1036,8 @@ def scan_items(
         def on_nudenet(row: ImageResult, _done: int, _total: int) -> None:
             check_cancelled()
             with decide:
+                # Set now, while the row still passes: a prefilter may drop it later.
+                row.nudenet_failed = row.nsfw is None
                 nudenet_done.add(row.rel_path)
                 if not fill_in or not erax_mod.needs_fill(row):
                     release(row)
