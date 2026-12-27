@@ -15,7 +15,7 @@ import os
 import shutil
 from collections import Counter
 from collections.abc import Callable
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import structlog
@@ -95,9 +95,17 @@ def _sidecar_users(results: list[ImageResult]) -> Counter[Path]:
     return users
 
 
-def _write_pseudonymised_sidecar(
-    side: Path, target: Path, provenance: Provenance | None, mode: ExportMode = "copy"
-) -> None:
+def _pseudonymised(side: Path, provenance: Provenance | None) -> str:
+    """The ``<stem>.json`` *side* as a consented export writes it, its ``provenance`` swapped for *provenance*."""
+    data = json.loads(side.read_text(encoding="utf-8"))
+    if isinstance(data, dict) and "provenance" in data:
+        if provenance is None:
+            raise ValueError("its sidecar names a provenance the consent hold does not cover")
+        data["provenance"] = provenance.model_dump(mode="json")
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
+def _write_pseudonymised_sidecar(side: Path, target: Path, provenance: Provenance | None) -> None:
     """Write a copy of the ``<stem>.json`` *side* to *target*, its ``provenance`` swapped for *provenance*.
 
     For a consented face set: the source sidecar's provenance names the subject (cortex's
@@ -107,22 +115,41 @@ def _write_pseudonymised_sidecar(
     a move leaves it where it is rather than carry the name along.
 
     Raises when the sidecar has a provenance and *provenance* is None (the image is not
-    one the hold covers), so the name is never carried; when *target* is *side*; and, for a
-    move, when *target* is a different file (:func:`refuse_replacing_text`).
+    one the hold covers), so the name is never carried; and when *target* is *side*.
     """
-    data = json.loads(side.read_text(encoding="utf-8"))
-    if isinstance(data, dict) and "provenance" in data:
-        if provenance is None:
-            raise ValueError("its sidecar names a provenance the consent hold does not cover")
-        data["provenance"] = provenance.model_dump(mode="json")
+    text = _pseudonymised(side, provenance)
     if target.exists() and not target.is_symlink() and os.path.samefile(target, side):
         raise shutil.SameFileError(f"{target} is the source sidecar")
-    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
-    if mode == "move":
-        refuse_replacing_text(text, target)
     # A predictable temp name is a link someone can plant; the atomic writer
     # refuses to follow one, and replaces a link at *target* rather than writing through it.
     write_text_atomically(target, text)
+
+
+def _refuse_split_move(src: Path, dst: Path, rel_path: str, carry: bool, consent: ConsentHold | None) -> None:
+    """Raise :class:`MoveConflict` unless *src* can land at *dst* with only its own sidecars beside it.
+
+    An image moves whole or not at all. Beside a sidecar that is not its own (``a.jpg``
+    moved where an earlier ``a.png`` left its ``a.txt``) it would read as captioned by it,
+    and what writes there next would destroy it: curator's XMP merge, or lens captioning
+    the export (``caption_url``), which writes ``<stem>.txt`` without looking.
+    """
+    refuse_replacing(src, dst)
+    for name in _SIDECAR_NAMES:
+        side, target = name(src), name(dst)
+        if target.is_symlink() or not target.is_file():
+            continue
+        if side.exists() and os.path.samefile(side, target):
+            continue  # moved onto itself, which transfer_one answers
+        if not carry or not side.is_file():
+            raise MoveConflict(target)
+        if consent is None or side.suffix.lower() != ".json":
+            refuse_replacing(side, target)
+            continue
+        try:
+            text = _pseudonymised(side, consent.provenance.get(rel_path))
+        except ValueError as exc:  # not carried at all, so the one there is another image's
+            raise MoveConflict(target) from exc
+        refuse_replacing_text(text, target)
 
 
 def _carry_sidecars(
@@ -132,16 +159,13 @@ def _carry_sidecars(
     rel_path: str,
     waiting: Counter[Path],
     consent: ConsentHold | None = None,
-) -> tuple[int, int, list[tuple[str, MoveConflict]]]:
-    """Transfer the sidecars beside *src* to the matching names beside *dst*.
-
-    Returns ``(carried, failed, conflicts)``: *conflicts* pairs each sidecar a move
-    refused, relative to the scanned folder, with why; they count in *failed* too.
+) -> tuple[int, int]:
+    """Transfer the sidecars beside *src* to the matching names beside *dst*. Returns ``(carried, failed)``.
 
     Same mode and the same overwrite semantics as the image (:func:`transfer_one`):
     an existing destination sidecar is replaced, as an existing destination
-    image would be, and a move likewise never replaces one that differs. The
-    exception is ``mode="symlink"``: sidecars are *copied*, because downstream
+    image would be; under a move the two hold the same (:func:`_refuse_split_move`).
+    The exception is ``mode="symlink"``: sidecars are *copied*, because downstream
     tools (argus-lens captioning) write ``<stem>.txt`` / ``.json`` beside the
     exported image, and through a link that write would land in the source
     library. Called only after the image landed; a sidecar that fails is
@@ -160,7 +184,6 @@ def _carry_sidecars(
     so no carried sidecar names the subject and the source is never changed.
     """
     carried = failed = 0
-    conflicts: list[tuple[str, MoveConflict]] = []
     seen: set[Path] = set()
     for name in _SIDECAR_NAMES:
         side = name(src)
@@ -173,10 +196,8 @@ def _carry_sidecars(
                 # copy2 / move would put the sidecar *inside* it, under a name no consumer looks for.
                 raise IsADirectoryError(f"destination is a directory: {target}")
             if consent is not None and side.suffix.lower() == ".json":
-                _write_pseudonymised_sidecar(side, target, consent.provenance.get(rel_path), mode)
+                _write_pseudonymised_sidecar(side, target, consent.provenance.get(rel_path))
             else:
-                if mode == "move":
-                    refuse_replacing(side, target)  # a shared one goes by copy, which would replace it
                 # A symlinked image is read-only by nature; a symlinked sidecar would be a write path into the source.
                 transfer_one(side, target, "copy" if mode == "symlink" or waiting[side] > 1 else mode)
             waiting[side] -= 1
@@ -184,9 +205,7 @@ def _carry_sidecars(
         except Exception as exc:
             logger.warning("export_sidecar_failed", rel_path=rel_path, sidecar=side.name, error=str(exc))
             failed += 1
-            if isinstance(exc, MoveConflict):
-                conflicts.append((str(PurePosixPath(rel_path).with_name(side.name)), exc))
-    return carried, failed, conflicts
+    return carried, failed
 
 
 def write_manifest(
@@ -510,25 +529,21 @@ def _source_sidecar(src: Path) -> Path | None:
     return None
 
 
-def _write_export_sidecar(src: Path, dst: Path, data: XmpData, carried: Path | None = None) -> None:
+def _write_export_sidecar(src: Path, dst: Path, data: XmpData, carried: bool = False) -> None:
     """Merge *data* into *dst*'s sidecar, starting from *src*'s when *dst* has none yet.
 
     The seed is copied first so lens keywords and a photo app's stars survive.
     If the merge then fails, a sidecar we just created is removed: the export
     must not leave a broken ``photo.jpg.xmp`` that was not there before.
 
-    *carried* is where *src*'s sidecar was to be carried, when sidecars are. One a
-    move took is no longer beside *src*: a ``photo.jpg.xmp`` is then merged in place
-    and a Lightroom ``photo.xmp`` is the seed. One still beside *src* (a copy, or a
-    move that was refused) is the seed itself, since the file at *carried* may be
-    another image's; for the same reason a refused ``photo.jpg.xmp`` raises
-    :class:`FileExistsError` rather than merge. Under ``mode="symlink"`` the carried
-    sidecars are copies, so the merge never reaches the source.
+    With *carried* the source's sidecars were already transferred beside *dst*
+    (under ``mode="move"`` they are no longer beside *src*), so a carried
+    ``photo.jpg.xmp`` is merged in place and a carried Lightroom ``photo.xmp``
+    is the seed. Under ``mode="symlink"`` the carried sidecars are copies, so
+    the merge never reaches the source.
     """
+    seed = (_source_sidecar(dst) if carried else None) or _source_sidecar(src)
     target = sidecar_path(dst)
-    if carried is not None and sidecar_path(src).is_file():
-        refuse_replacing(sidecar_path(src), target)
-    seed = _source_sidecar(src) or (carried if carried is not None and carried.is_file() else None)
     # Whatever is at *target* after a failed merge and was not there before is ours
     # to remove, whether the seed put it there or write_xmp started it from nothing.
     created = not target.exists()
@@ -820,6 +835,9 @@ def export_selection(
                     crops.write_cropped(src, dst, r.crop)
                     cropped += 1
                 else:
+                    if req.mode == "move":
+                        hold = gate.consent if gate is not None else None
+                        _refuse_split_move(src, dst, r.rel_path, req.carry_sidecars, hold)
                     transfer_one(src, dst, req.mode)
                 copied += 1
                 transferred.append(r)
@@ -834,17 +852,14 @@ def export_selection(
                 # Carry first, then merge: write_xmp then lands on the carried
                 # sidecar, so under move nothing is left behind and the result
                 # is the source's sidecar plus curator's data.
-                carried_xmp: Path | None = None
                 if req.carry_sidecars:
-                    carried_xmp = next((name(dst) for name in _XMP_NAMES if name(src).is_file()), None)
                     hold = gate.consent if gate is not None else None
-                    carried, failed, refusals = _carry_sidecars(src, dst, req.mode, r.rel_path, waiting, hold)
+                    carried, failed = _carry_sidecars(src, dst, req.mode, r.rel_path, waiting, hold)
                     sidecars_carried += carried
                     sidecars_failed += failed
-                    conflicts.extend(exc.report(side, dest_root) for side, exc in refusals)
                 if req.write_xmp and (data := xmp_data(r, req.face_names)) is not None:
                     try:
-                        _write_export_sidecar(src, dst, data, carried=carried_xmp)
+                        _write_export_sidecar(src, dst, data, carried=req.carry_sidecars)
                         xmp_written += 1
                     except (OSError, XmpError) as exc:
                         # The file landed; a sidecar that cannot be written does not undo that.

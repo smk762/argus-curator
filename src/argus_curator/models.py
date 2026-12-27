@@ -2244,9 +2244,9 @@ class ExportConflict(BaseModel):
 
     model_config = RESPONSE_ONLY
 
-    # The image, clip or sidecar that stayed, relative to the scanned folder.
+    # The image or clip that stayed, with its sidecars, relative to the scanned folder.
     source: str
-    # The file already there, relative to dest. It was not touched.
+    # What is already there, relative to dest: the image or clip, or a sidecar with its stem.
     kept: str
 
 
@@ -2264,8 +2264,8 @@ class ExportResult(BaseModel):
     dest: str
     mode: ExportMode
     # Under mode="move": every file left in the source rather than replace a different
-    # one at the destination. An image or clip here is counted in skipped too, a
-    # sidecar in sidecars_failed. Show these: nothing else says which files stayed or why.
+    # one at the destination, or land beside another image's sidecar. Counted in skipped
+    # too. Show these: nothing else says which files stayed or why.
     conflicts: list[ExportConflict] = Field(default_factory=list)
     # What the selection *chose*, before transfer. A file here can still be
     # missing from exported_paths — its source vanished, or the transfer failed

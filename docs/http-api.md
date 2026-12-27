@@ -214,8 +214,8 @@ feature's page ([Face attributes](face-attributes.md), [Scene tags](scene-tags.m
 
 ## Ranking, max_keep and splits
 
-A `move` never replaces a different file at the destination: the image, clip or
-sidecar stays in the source, and `ExportResult.conflicts` lists it as
+A `move` never replaces a different file at the destination, nor puts an image
+beside another image's sidecar: the image or clip stays in the source, and `ExportResult.conflicts` lists it as
 `{"source": "a/IMG_1.jpg", "kept": "IMG_1.jpg"}` (`source` relative to the
 scanned folder, `kept` relative to `dest`). A client should show these. If every
 file is refused, the manifest already at `dest` is left alone and

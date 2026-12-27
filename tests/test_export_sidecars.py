@@ -204,34 +204,6 @@ def test_write_xmp_merges_onto_the_carried_sidecar_under_move(tmp_path: Path, li
     assert not sidecar_path(src).exists() and not src.with_suffix(".xmp").exists()
 
 
-@pytest.mark.parametrize("lightroom", [False, True])
-def test_a_refused_xmp_carry_never_merges_onto_another_images_sidecar(tmp_path: Path, lightroom: bool) -> None:
-    """The sidecar already at the destination is another image's: it is neither the seed nor the target."""
-    img = _image(tmp_path / "src" / "a.jpg", nsfw=NsfwResult(labels={"BUTTOCKS_COVERED": 0.4}, exposed_score=0.4))
-    src = Path(img.abs_path)
-    write_xmp(src, XmpData(keywords=["second"]))
-    other = tmp_path / "out" / "a.jpg"
-    other.parent.mkdir()
-    write_xmp(other, XmpData(keywords=["first"]))
-    mine, theirs = sidecar_path(src), sidecar_path(other)
-    if lightroom:
-        mine, theirs = mine.rename(src.with_suffix(".xmp")), theirs.rename(other.with_suffix(".xmp"))
-    before = theirs.read_bytes()
-
-    result = export_selection(
-        _summary(tmp_path, [img]),
-        ExportRequest(
-            scan_id="s", dest=str(other.parent), mode="move", min_score=0.0, carry_sidecars=True, write_xmp=True
-        ),
-    )
-
-    assert (result.copied, result.sidecars_failed) == (1, 1)
-    assert theirs.read_bytes() == before and mine.is_file()
-    assert result.xmp_written == (1 if lightroom else 0)
-    if lightroom:  # a.jpg.xmp was free: seeded from this image's own sidecar
-        assert read_xmp(other).keywords == ["second"]
-
-
 def test_writing_a_caption_into_a_symlink_export_leaves_the_source_alone(tmp_path: Path) -> None:
     img = _image(tmp_path / "src" / "photo.png")
     sides = _with_sidecars(img)
@@ -367,22 +339,52 @@ def test_move_gives_a_shared_sidecar_to_every_image(tmp_path: Path) -> None:
     assert not side.exists()  # the last image took the original
 
 
-def test_move_never_replaces_a_different_caption_with_a_shared_one(tmp_path: Path) -> None:
-    """A shared sidecar goes by copy while another image waits for it, and must be held to the move's rule."""
-    first, second, side = _shared_pair(tmp_path)
-    dest = tmp_path / "out"
-    dest.mkdir()
-    (dest / "photo.txt").write_text("the only copy of an earlier caption")
+@pytest.mark.parametrize("own", ["none", "different", "left behind"])
+@pytest.mark.parametrize("name", ["photo.txt", "photo.json", "photo.xmp", "photo.jpg.xmp"])
+def test_an_image_never_moves_beside_another_images_sidecar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, own: str
+) -> None:
+    """There it would read as this image's, and lens captioning or curator's XMP merge would write over it."""
+    img = _image(tmp_path / "src" / "photo.jpg", nsfw=NsfwResult(labels={"BUTTOCKS_COVERED": 0.4}, exposed_score=0.4))
+    other = _image(tmp_path / "src" / "other.jpg")
+    mine, theirs = tmp_path / "src" / name, tmp_path / "out" / name
+    theirs.parent.mkdir()
+    theirs.write_text("the only copy")
+    if own != "none":
+        mine.write_text("this image's")
+    captioned: list[str] = []
+    monkeypatch.setattr(
+        export_mod, "_post_manifest_to_lens", lambda path, url: bool(captioned.append(path.read_text())) or True
+    )
     result = export_selection(
-        _summary(tmp_path, [first, second]),
-        ExportRequest(scan_id="s", dest=str(dest), mode="move", selection=["photo.jpg"], carry_sidecars=True),
+        _summary(tmp_path, [img, other]),
+        ExportRequest(
+            scan_id="s",
+            dest=str(theirs.parent),
+            mode="move",
+            min_score=0.0,
+            keep_similar=True,
+            carry_sidecars=own != "left behind",
+            write_xmp=True,
+            caption_url="http://lens/caption/manifest",
+        ),
     )
 
-    assert result.exported_paths == {"photo.jpg": "photo.jpg"}
-    assert (result.sidecars_carried, result.sidecars_failed) == (0, 1)
-    assert [(c.source, c.kept) for c in result.conflicts] == [("photo.txt", "photo.txt")]
-    assert (dest / "photo.txt").read_text() == "the only copy of an earlier caption"
-    assert side.read_text() == "shared caption"
+    assert list(result.exported_paths) == ["other.jpg"] and result.skipped == 1
+    assert [(c.source, c.kept) for c in result.conflicts] == [("photo.jpg", name)]
+    assert theirs.read_text() == "the only copy" and Path(img.abs_path).is_file()
+    assert own == "none" or mine.read_text() == "this image's"
+    assert len(captioned) == 1 and "photo.jpg" not in captioned[0]  # so lens never writes its caption
+
+
+def test_an_image_moves_beside_a_sidecar_that_is_the_same_as_its_own(tmp_path: Path) -> None:
+    img = _image(tmp_path / "src" / "photo.jpg")
+    (tmp_path / "src" / "photo.txt").write_text("caption")
+    dest = tmp_path / "out"
+    dest.mkdir()
+    (dest / "photo.txt").write_text("caption")
+    result = _move(tmp_path, [img], dest)
+    assert (result.copied, result.sidecars_carried, result.conflicts) == (1, 1, [])
 
 
 def test_move_counts_down_a_sidecar_three_images_share(tmp_path: Path) -> None:

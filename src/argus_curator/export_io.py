@@ -142,7 +142,7 @@ class MoveConflict(FileExistsError):
     """A move would have replaced a different file, *kept*, at the destination."""
 
     def __init__(self, kept: Path) -> None:
-        super().__init__(f"{kept} already holds a different file; a move never replaces one")
+        super().__init__(f"{kept} is already something else; a move never replaces it")
         self.kept = kept
 
     def report(self, source: str, dest_root: Path) -> ExportConflict:
@@ -156,13 +156,17 @@ def refuse_replacing(src: Path, dst: Path) -> None:
     A link at *dst*, or a file with the same bytes, may be replaced.
     """
     filecmp.clear_cache()  # it answers by path, size and mtime, so an old "same" could cover new bytes
-    if dst.is_file() and not dst.is_symlink() and not filecmp.cmp(src, dst, shallow=False):
+    if dst.is_symlink() or not dst.exists():
+        return
+    if not dst.is_file() or not filecmp.cmp(src, dst, shallow=False):
         raise MoveConflict(dst)
 
 
 def refuse_replacing_text(text: str, dst: Path) -> None:
     """:func:`refuse_replacing` for a file a move writes rather than moves: *text*, about to go to *dst*."""
-    if dst.is_file() and not dst.is_symlink() and dst.read_bytes() != text.encode("utf-8"):
+    if dst.is_symlink() or not dst.exists():
+        return
+    if not dst.is_file() or dst.read_bytes() != text.encode("utf-8"):
         raise MoveConflict(dst)
 
 
