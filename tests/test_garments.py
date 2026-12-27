@@ -49,6 +49,8 @@ def test_slugs_follow_model_label_order() -> None:
         ((512, 512), (512, 512)),
         ((3000, 500), (1328, 208)),  # long edge capped at 1333 first
         ((300, 200), (768, 512)),  # small images are scaled up
+        ((1, 1000), (32, 1328)),  # the cap holds however far the short edge rounds
+        ((3000, 1), (1328, 32)),  # ... to 0 included
     ],
 )
 def test_resize_matches_yolos_processor(size: tuple[int, int], expected: tuple[int, int]) -> None:
@@ -262,7 +264,7 @@ def test_report_includes_garments_column(tmp_path: Path) -> None:
 
 def test_resize_never_goes_below_two_patches() -> None:
     assert garments.resize_size(6000, 500) == (1328, 96)  # what YOLOS itself does
-    assert garments.resize_size(20000, 20) == (992, 32)  # the processor would give a 0-px edge
+    assert garments.resize_size(20000, 20) == (1328, 32)  # the processor would give a 0-px edge
     assert min(garments.resize_size(20, 20000)) == 32
 
 

@@ -258,6 +258,21 @@ def _young_mivolo(years: float | None) -> bool:
     return years is not None and years < MINOR_AGE_YEARS
 
 
+def _ages(result: ImageResult) -> list[float | None]:
+    """Every MiVOLO age read in the frame: each face, the primary face's own record, each person."""
+    years = [_mivolo_years(face.attributes) for face in result.faces]
+    return [*years, _mivolo_years(result.primary_face_attributes), *(person.age_years for person in result.people)]
+
+
+def minor_unchecked(result: ImageResult) -> bool:
+    """True when a MiVOLO age under 18 is in a frame whose NudeNet check failed.
+
+    :func:`minor_exposed` has no reading to judge there. A scan that did not run
+    NudeNet is not a failed check, so it flags nothing.
+    """
+    return result.nudenet_failed and any(_young_mivolo(age) for age in _ages(result))
+
+
 def minor_exposed(result: ImageResult, mode: MinorExposedMode | None = None) -> bool:
     """True when a MiVOLO age under 18 shares the frame with an exposed reading.
 
@@ -276,9 +291,7 @@ def minor_exposed(result: ImageResult, mode: MinorExposedMode | None = None) -> 
     if result.nsfw is None or not is_exposed(result):
         return False
     face_years = [_mivolo_years(face.attributes) for face in result.faces]
-    years = [*face_years, _mivolo_years(result.primary_face_attributes)]
-    years.extend(person.age_years for person in result.people)
-    if not any(_young_mivolo(age) for age in years):
+    if not any(_young_mivolo(age) for age in _ages(result)):
         return False
     # Resolved only for a young, exposed frame: the per-image selection loops
     # do not read the environment for every other row.
@@ -756,12 +769,15 @@ def hard_exclusion(result: ImageResult) -> str | None:
     :func:`minor_exposed_mode`; no request field changes it), then any rejected
     image, by its own ``reject_reason``. A rejected frame gets no age reading,
     so the under-18 rule cannot speak for it; that covers a prefilter drop and
-    a crop that could not be applied too.
+    a crop that could not be applied too. Last, an under-18 age whose nudity
+    check failed: the rule fails closed.
     """
     if minor_exposed(result):
         return "minor-exposed"
     if not result.passed:
         return result.reject_reason or "rejected"
+    if minor_unchecked(result):
+        return "minor-unchecked"
     return None
 
 

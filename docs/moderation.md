@@ -54,6 +54,13 @@ named `selection` included. Its keep reason is `minor-exposed`. The server also
 refuses to serve the original file (`GET /image`), and lets `POST
 /scan/{id}/delete` remove it without `--allow-delete`.
 
+When the scan ran NudeNet but its check of that image failed (the server was
+down, or refused the file: argus-retina 0.5 refuses one over 32 MiB), there is no
+reading to go by, so an under-18 image is excluded as `minor-unchecked`, even if
+EraX scored it. `GET /image` still serves it, and deleting it needs
+`--allow-delete`. A scan that did not run NudeNet has no failed checks, and this
+rule excludes nothing in it.
+
 Ages come from every face (MiVOLO, with or without the body) and from people
 found with no face (body-only MiVOLO). A FairFace age bracket does not count.
 Covered parts, faces, belly, feet and chest are not exposure.

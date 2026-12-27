@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-27
+
+### Security
+
+- An image with an age under 18 whose NudeNet check failed is never kept or exported (`minor-unchecked`). Without a
+  nudity filter on the request it was kept, because the under-18 rule had no reading to judge. Scans already saved are
+  covered. `nudenet_failed` is now true for every failed check, not only those EraX filled.
+- A streamed scan saves an under-18 exposure before the chunk that names it goes out, so `/image` and `/thumb` already
+  block the frame when a client hears of it. If the save fails, the row goes out without any check's
+  reading until the final result.
+
+### Fixed
+
+- A move export no longer replaces a different file already at the destination, which could be the only copy of an
+  image moved there earlier, nor puts an image beside another image's caption, XMP or JSON with the same stem (which
+  lens captioning or `write_xmp` could then overwrite). The image or speech clip stays in the source and is skipped;
+  `ExportResult.conflicts` and the CLI name both files. A move refused in full leaves the manifest already at the
+  destination alone.
+- `scan --copy-to`, `--move-to` and `--symlink-to` say how many images were skipped.
+- Garment detection keeps the long edge of a very thin image at the model's cap, instead of shrinking it with the
+  rounded short edge.
+
 ## [0.29.0] - 2026-12-26
 
 **Upgrading, in short:** the `CURATOR_*` variables are now `ARGUS_CURATOR_*`. The old names still work, except in a
@@ -2026,7 +2048,8 @@ Initial release — the curation stage of the Argus suite
   pagination and export-by-id.
 - Docker image (GHCR) and `docker compose` deployment.
 
-[Unreleased]: https://github.com/smk762/argus-curator/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-curator/compare/v0.29.1...HEAD
+[0.29.1]: https://github.com/smk762/argus-curator/compare/v0.29.0...v0.29.1
 [0.29.0]: https://github.com/smk762/argus-curator/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/smk762/argus-curator/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/smk762/argus-curator/compare/v0.26.0...v0.27.0

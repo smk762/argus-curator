@@ -16,7 +16,11 @@ flattened, de-collided `img-1a2b3c4d.png` gets `img-1a2b3c4d.txt`):
 | `photo.json` | | `<dest stem>.json` |
 
 Sidecars are carried only for images whose transfer succeeded, and an existing
-destination sidecar is replaced, as an existing destination image is. A
+destination sidecar is replaced, as an existing destination image is. A move
+is the exception: an image moves with its own sidecars or not at all. When the
+destination already has a sidecar with its stem that is not the same as its own
+(or its own are not being carried), the image and its sidecars stay in the
+source folder and `ExportResult.conflicts` names both. A
 sidecar that fails to transfer does not undo its image: it is logged and
 counted in `ExportResult.sidecars_failed`; `sidecars_carried` counts the ones
 that landed. Two images that share a stem in one folder (`a.jpg`, `a.png`)
@@ -50,7 +54,8 @@ with `carry_sidecars` keeps its captions in reach.
 example the cull session that produced the keep set. It is written
 pretty-printed to `<dest>/run_stats.json`, beside the manifest, whenever the
 export produced a destination folder: at least one file was transferred, or
-`write_manifest` is on. `ExportResult.run_stats_path` names the file, or is
+`write_manifest` is on (but not when a move was refused in full).
+`ExportResult.run_stats_path` names the file, or is
 null when nothing was written. The serialised JSON is capped at 5 MB; a larger
 body is refused with 422.
 

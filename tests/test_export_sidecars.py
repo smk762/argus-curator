@@ -339,6 +339,54 @@ def test_move_gives_a_shared_sidecar_to_every_image(tmp_path: Path) -> None:
     assert not side.exists()  # the last image took the original
 
 
+@pytest.mark.parametrize("own", ["none", "different", "left behind"])
+@pytest.mark.parametrize("name", ["photo.txt", "photo.json", "photo.xmp", "photo.jpg.xmp"])
+def test_an_image_never_moves_beside_another_images_sidecar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, own: str
+) -> None:
+    """There it would read as this image's, and lens captioning or curator's XMP merge would write over it."""
+    img = _image(tmp_path / "src" / "photo.jpg", nsfw=NsfwResult(labels={"BUTTOCKS_COVERED": 0.4}, exposed_score=0.4))
+    other = _image(tmp_path / "src" / "other.jpg")
+    mine, theirs = tmp_path / "src" / name, tmp_path / "out" / name
+    theirs.parent.mkdir()
+    theirs.write_text("the only copy")
+    if own != "none":
+        mine.write_text("this image's")
+    captioned: list[str] = []
+    monkeypatch.setattr(
+        export_mod, "_post_manifest_to_lens", lambda path, url: bool(captioned.append(path.read_text())) or True
+    )
+    result = export_selection(
+        _summary(tmp_path, [img, other]),
+        ExportRequest(
+            scan_id="s",
+            dest=str(theirs.parent),
+            mode="move",
+            min_score=0.0,
+            keep_similar=True,
+            carry_sidecars=own != "left behind",
+            write_xmp=True,
+            caption_url="http://lens/caption/manifest",
+        ),
+    )
+
+    assert list(result.exported_paths) == ["other.jpg"] and result.skipped == 1
+    assert [(c.source, c.kept) for c in result.conflicts] == [("photo.jpg", name)]
+    assert theirs.read_text() == "the only copy" and Path(img.abs_path).is_file()
+    assert own == "none" or mine.read_text() == "this image's"
+    assert len(captioned) == 1 and "photo.jpg" not in captioned[0]  # so lens never writes its caption
+
+
+def test_an_image_moves_beside_a_sidecar_that_is_the_same_as_its_own(tmp_path: Path) -> None:
+    img = _image(tmp_path / "src" / "photo.jpg")
+    (tmp_path / "src" / "photo.txt").write_text("caption")
+    dest = tmp_path / "out"
+    dest.mkdir()
+    (dest / "photo.txt").write_text("caption")
+    result = _move(tmp_path, [img], dest)
+    assert (result.copied, result.sidecars_carried, result.conflicts) == (1, 1, [])
+
+
 def test_move_counts_down_a_sidecar_three_images_share(tmp_path: Path) -> None:
     first, second, side = _shared_pair(tmp_path)
     third = _image(tmp_path / "src" / "photo.webp")
@@ -502,7 +550,7 @@ def test_a_seed_copy_that_fails_leaves_no_partial_sidecar(tmp_path: Path, monkey
 def test_a_move_across_filesystems_never_writes_through_a_stale_link(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """shutil.move falls back to copy2 on EXDEV; through a link left at dst that overwrote the link's target."""
+    """A move copies on EXDEV; through a link left at dst that overwrote the link's target."""
     import errno
     import os
 
@@ -524,6 +572,36 @@ def test_a_move_across_filesystems_never_writes_through_a_stale_link(
     assert other.read_bytes() == b"another original"
     assert not dst.is_symlink() and dst.read_bytes() == b"the moved image"
     assert not src.exists()
+
+
+def test_a_move_that_dies_across_filesystems_can_be_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A partial copy left at dst would read as a different file, which no retry may replace."""
+    import errno
+    import os
+    import shutil
+
+    name = "p" * 251 + ".png"  # as long as a name can be: the temp file must not be longer
+    src, dst = tmp_path / name, tmp_path / "out" / name
+    src.write_bytes(b"the moved image")
+
+    def cross_device(a: object, b: object) -> None:
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    def full_disk(a: object, b: object, **kwargs: object) -> None:
+        Path(str(b)).write_bytes(b"the mo")
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(os, "rename", cross_device)
+    with monkeypatch.context() as full:
+        full.setattr(shutil, "copy2", full_disk)
+        with pytest.raises(OSError, match="No space left"):
+            export_io.transfer_one(src, dst, "move")
+    assert list(dst.parent.iterdir()) == [] and src.read_bytes() == b"the moved image"
+    export_io.transfer_one(src, dst, "move")
+    assert dst.read_bytes() == b"the moved image" and not src.exists()
+    assert list(dst.parent.iterdir()) == [dst]
 
 
 def test_a_manifest_row_that_raises_leaves_the_last_manifest_whole(tmp_path: Path) -> None:
