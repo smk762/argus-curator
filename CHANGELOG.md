@@ -10,8 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - A streamed scan saves an under-18 exposure before the chunk that names it goes out, so `/image` and `/thumb` already
-  block the frame when a client hears of it. If the save fails, the row goes out with no NSFW score until the final
-  result.
+  block the frame when a client hears of it. If the save fails, the row stays back until the final result.
 
 ### Fixed
 

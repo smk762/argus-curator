@@ -628,6 +628,20 @@ def test_a_second_move_keeps_the_first_moves_clip_and_transcript(tmp_path: Path)
     assert len(list((tmp_path / "two").rglob("*.wav"))) == CLIPS_PER_SPEAKER
 
 
+def test_a_move_never_replaces_another_formats_transcript(tmp_path: Path) -> None:
+    """s1_0.wav moved where s1_0.flac already sits: they share s1_0.txt, which is the flac's."""
+    summary = _scan(_corpus(tmp_path / "src", SPEAKERS[:1]))
+    clips = tmp_path / "out" / "clips"
+    clips.mkdir(parents=True)
+    (clips / "s1_0.flac").write_bytes(b"an earlier clip")
+    (clips / "s1_0.txt").write_text("what the flac says\n", encoding="utf-8")
+    req = ExportRequest(scan_id=summary.scan_id, dest=str(tmp_path / "out"), mode="move", speech=CORPUS)
+    result = export_speech(summary, req)
+    assert (result.copied, result.skipped) == (CLIPS_PER_SPEAKER - 1, 1)
+    assert (clips / "s1_0.txt").read_text(encoding="utf-8") == "what the flac says\n"
+    assert not (clips / "s1_0.wav").exists() and (tmp_path / "src" / "clips" / "s1_0.wav").is_file()
+
+
 def test_a_failed_transfer_has_no_row_and_leaves_no_transcript(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from argus_curator import speech_export
 

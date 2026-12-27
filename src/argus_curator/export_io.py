@@ -160,7 +160,7 @@ def _move_file(src: Path, dst: Path) -> None:
         return
     except OSError:
         pass  # another filesystem: copy, as shutil.move does
-    tmp = dst.with_name(f".{dst.name}.{secrets.token_hex(8)}.tmp")
+    tmp = dst.with_name(f".{secrets.token_hex(8)}.tmp")  # no dst.name: it may already be as long as a name can be
     try:
         shutil.copy2(src, tmp)
         os.replace(tmp, dst)

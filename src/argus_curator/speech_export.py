@@ -396,12 +396,16 @@ def export_speech(
                 # would overwrite, then remove, the source's own transcript sidecar.
                 if _is_source(dst, src) or _is_source(txt, src.with_suffix(".txt")):
                     raise shutil.SameFileError(f"{dst} is the source file")
+                text = (c.transcript or "") + "\n"
+                if req.mode == "move" and txt.is_file() and not txt.is_symlink() and txt.read_bytes() != text.encode():
+                    # x.flac beside an earlier move's x.wav: that x.txt is the other clip's only transcript.
+                    raise FileExistsError(f"{txt} already holds a different transcript; a move never replaces one")
                 if os.path.lexists(txt):
                     aside = txt.with_name(f".{txt.name}.{secrets.token_hex(8)}.bak")
                     os.replace(txt, aside)
                     kept_txt = aside
                 # The transcript first: a clip never lands (or leaves its source) without one.
-                write_text_atomically(txt, (c.transcript or "") + "\n")
+                write_text_atomically(txt, text)
                 wrote_txt = True
                 transfer_one(src, dst, req.mode)
             except Exception as exc:

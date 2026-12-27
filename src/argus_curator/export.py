@@ -495,21 +495,25 @@ def _source_sidecar(src: Path) -> Path | None:
     return None
 
 
-def _write_export_sidecar(src: Path, dst: Path, data: XmpData, carried: bool = False) -> None:
+def _write_export_sidecar(src: Path, dst: Path, data: XmpData, carried: Path | None = None) -> None:
     """Merge *data* into *dst*'s sidecar, starting from *src*'s when *dst* has none yet.
 
     The seed is copied first so lens keywords and a photo app's stars survive.
     If the merge then fails, a sidecar we just created is removed: the export
     must not leave a broken ``photo.jpg.xmp`` that was not there before.
 
-    With *carried* the source's sidecars were already transferred beside *dst*
-    (under ``mode="move"`` they are no longer beside *src*), so a carried
-    ``photo.jpg.xmp`` is merged in place and a carried Lightroom ``photo.xmp``
-    is the seed. Under ``mode="symlink"`` the carried sidecars are copies, so
-    the merge never reaches the source.
+    *carried* is where *src*'s sidecar was to be carried, when sidecars are. One a
+    move took is no longer beside *src*: a ``photo.jpg.xmp`` is then merged in place
+    and a Lightroom ``photo.xmp`` is the seed. One still beside *src* (a copy, or a
+    move that was refused) is the seed itself, since the file at *carried* may be
+    another image's; for the same reason a refused ``photo.jpg.xmp`` raises
+    :class:`FileExistsError` rather than merge. Under ``mode="symlink"`` the carried
+    sidecars are copies, so the merge never reaches the source.
     """
-    seed = (_source_sidecar(dst) if carried else None) or _source_sidecar(src)
     target = sidecar_path(dst)
+    if carried is not None and sidecar_path(src).is_file():
+        refuse_replacing(sidecar_path(src), target)
+    seed = _source_sidecar(src) or (carried if carried is not None and carried.is_file() else None)
     # Whatever is at *target* after a failed merge and was not there before is ours
     # to remove, whether the seed put it there or write_xmp started it from nothing.
     created = not target.exists()
@@ -812,14 +816,16 @@ def export_selection(
                 # Carry first, then merge: write_xmp then lands on the carried
                 # sidecar, so under move nothing is left behind and the result
                 # is the source's sidecar plus curator's data.
+                carried_xmp: Path | None = None
                 if req.carry_sidecars:
+                    carried_xmp = next((name(dst) for name in _XMP_NAMES if name(src).is_file()), None)
                     hold = gate.consent if gate is not None else None
                     carried, failed = _carry_sidecars(src, dst, req.mode, r.rel_path, waiting, hold)
                     sidecars_carried += carried
                     sidecars_failed += failed
                 if req.write_xmp and (data := xmp_data(r, req.face_names)) is not None:
                     try:
-                        _write_export_sidecar(src, dst, data, carried=req.carry_sidecars)
+                        _write_export_sidecar(src, dst, data, carried=carried_xmp)
                         xmp_written += 1
                     except (OSError, XmpError) as exc:
                         # The file landed; a sidecar that cannot be written does not undo that.

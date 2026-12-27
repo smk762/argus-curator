@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 from pathlib import Path
 
 import numpy as np
@@ -205,7 +206,7 @@ def _scan_exposed_minors(monkeypatch: pytest.MonkeyPatch, save, chunk) -> ScanSu
     """Scan frames that all read as under-18 exposed: ages land first, then a score per frame."""
     import threading
 
-    from argus_cortex.moderation import NsfwResult
+    from argus_cortex.moderation import NsfwDetection, NsfwResult
 
     from argus_curator import faces as faces_mod
     from argus_curator import nsfw as nsfw_mod
@@ -224,7 +225,11 @@ def _scan_exposed_minors(monkeypatch: pytest.MonkeyPatch, save, chunk) -> ScanSu
     def fake_nsfw(results, items, cfg, progress=None, on_done=None):  # noqa: ANN001, ANN202
         assert aged.wait(10)
         for i, r in enumerate(results):
-            r.nsfw = NsfwResult(exposed_score=0.9, labels={"FEMALE_BREAST_EXPOSED": 0.9})
+            r.nsfw = NsfwResult(
+                exposed_score=0.9,
+                labels={"FEMALE_BREAST_EXPOSED": 0.9},
+                detections=[NsfwDetection(label="FEMALE_BREAST_EXPOSED", score=0.9, bbox=[1, 1, 5, 5])],
+            )
             r.erax = EraxResult(labels={"nipple": 0.9})
             r.erax_filled = True
             on_done(r, i + 1, len(results))
@@ -272,16 +277,16 @@ def test_an_under_18_exposure_is_saved_before_its_chunk_goes_out(
     assert early == set()
 
 
-def test_an_under_18_exposure_that_could_not_be_saved_goes_out_unscored(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No score, nor a rating read off it, keeps the frame held in a viewer; the summary still has the verdict."""
+def test_an_under_18_exposure_that_could_not_be_saved_stays_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No part of the row names the exposure while the server would still serve it; the summary has the verdict."""
 
     def broken(summary: ScanSummary) -> None:
         raise OSError("cache full")
 
     sent: list[dict] = []
     summary = _scan_exposed_minors(monkeypatch, broken, lambda payload: sent.extend(payload["results"]))
-    assert sent and _exposed(sent) == set()
-    assert {(r["nsfw"], r["content_rating"], r["erax"], r["erax_filled"]) for r in sent} == {(None, None, None, False)}
+    assert {r["rel_path"] for r in sent} == {r.rel_path for r in summary.results}  # each went out before its score
+    assert not any(word in json.dumps(sent) for word in ("EXPOSED", "nipple", "explicit"))
     assert len(_exposed([r.model_dump(mode="json") for r in summary.results])) == len(summary.results)
 
 

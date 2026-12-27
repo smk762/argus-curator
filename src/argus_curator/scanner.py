@@ -884,14 +884,11 @@ def scan_items(
             if maybe_save(force=force or phase_done or not exposed <= blocked_on_disk):
                 blocked_on_disk.update(exposed)
             elif save is not None and (unsaved := exposed - blocked_on_disk):
-                # The save failed, so the server would still serve these: they go out
-                # with no score, which keeps the frame held, until the final result.
-                # They alone are dumped again (content_rating is read off nsfw): another
-                # row could have become an exposure since ``exposed`` was read.
-                held = {"nsfw": None, "erax": None, "erax_filled": False}
+                # The save failed, so the server would still serve these. The whole row stays
+                # back (its faces, rating and reject reason name the exposure too), which keeps
+                # the frame held in a viewer until the final result.
                 payload["results"] = [
-                    row.model_copy(update=held).model_dump(mode="json") if row.rel_path in unsaved else sent
-                    for row, sent in zip(batch, payload["results"], strict=True)
+                    sent for row, sent in zip(batch, payload["results"], strict=True) if row.rel_path not in unsaved
                 ]
             _emit_chunk(chunk, payload)
 

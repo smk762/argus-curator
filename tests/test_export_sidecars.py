@@ -204,6 +204,34 @@ def test_write_xmp_merges_onto_the_carried_sidecar_under_move(tmp_path: Path, li
     assert not sidecar_path(src).exists() and not src.with_suffix(".xmp").exists()
 
 
+@pytest.mark.parametrize("lightroom", [False, True])
+def test_a_refused_xmp_carry_never_merges_onto_another_images_sidecar(tmp_path: Path, lightroom: bool) -> None:
+    """The sidecar already at the destination is another image's: it is neither the seed nor the target."""
+    img = _image(tmp_path / "src" / "a.jpg", nsfw=NsfwResult(labels={"BUTTOCKS_COVERED": 0.4}, exposed_score=0.4))
+    src = Path(img.abs_path)
+    write_xmp(src, XmpData(keywords=["second"]))
+    other = tmp_path / "out" / "a.jpg"
+    other.parent.mkdir()
+    write_xmp(other, XmpData(keywords=["first"]))
+    mine, theirs = sidecar_path(src), sidecar_path(other)
+    if lightroom:
+        mine, theirs = mine.rename(src.with_suffix(".xmp")), theirs.rename(other.with_suffix(".xmp"))
+    before = theirs.read_bytes()
+
+    result = export_selection(
+        _summary(tmp_path, [img]),
+        ExportRequest(
+            scan_id="s", dest=str(other.parent), mode="move", min_score=0.0, carry_sidecars=True, write_xmp=True
+        ),
+    )
+
+    assert (result.copied, result.sidecars_failed) == (1, 1)
+    assert theirs.read_bytes() == before and mine.is_file()
+    assert result.xmp_written == (1 if lightroom else 0)
+    if lightroom:  # a.jpg.xmp was free: seeded from this image's own sidecar
+        assert read_xmp(other).keywords == ["second"]
+
+
 def test_writing_a_caption_into_a_symlink_export_leaves_the_source_alone(tmp_path: Path) -> None:
     img = _image(tmp_path / "src" / "photo.png")
     sides = _with_sidecars(img)
@@ -551,7 +579,8 @@ def test_a_move_that_dies_across_filesystems_can_be_tried_again(
     import os
     import shutil
 
-    src, dst = tmp_path / "photo.png", tmp_path / "out" / "photo.png"
+    name = "p" * 251 + ".png"  # as long as a name can be: the temp file must not be longer
+    src, dst = tmp_path / name, tmp_path / "out" / name
     src.write_bytes(b"the moved image")
 
     def cross_device(a: object, b: object) -> None:
