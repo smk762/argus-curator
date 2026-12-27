@@ -2239,6 +2239,17 @@ class SpeechManifestRow(BaseModel):
     consent_record_sha256: str | None = None
 
 
+class ExportConflict(BaseModel):
+    """A file a move left in the source, because a different one already has its name at the destination."""
+
+    model_config = RESPONSE_ONLY
+
+    # The image or clip that stayed, with its sidecars, relative to the scanned folder.
+    source: str
+    # What is already there, relative to dest: the image or clip, or a sidecar with its stem.
+    kept: str
+
+
 class ExportResult(BaseModel):
     model_config = RESPONSE_ONLY
 
@@ -2252,6 +2263,10 @@ class ExportResult(BaseModel):
     skipped: int
     dest: str
     mode: ExportMode
+    # Under mode="move": every file left in the source rather than replace a different
+    # one at the destination, or land beside another image's sidecar. Counted in skipped
+    # too. Show these: nothing else says which files stayed or why.
+    conflicts: list[ExportConflict] = Field(default_factory=list)
     # What the selection *chose*, before transfer. A file here can still be
     # missing from exported_paths — its source vanished, or the transfer failed
     # — so this is not a record of what landed. Use exported_paths for that.

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- A streamed scan saves an under-18 exposure before the chunk that names it goes out, so `/image` and `/thumb` already
+  block the frame when a client hears of it. If the save fails, the row goes out without any check's
+  reading until the final result.
+
+### Fixed
+
+- A move export no longer replaces a different file already at the destination, which could be the only copy of an
+  image moved there earlier, nor puts an image beside another image's caption, XMP or JSON with the same stem (which
+  lens captioning or `write_xmp` could then overwrite). The image or speech clip stays in the source and is skipped;
+  `ExportResult.conflicts` and the CLI name both files. A move refused in full leaves the manifest already at the
+  destination alone.
+- `scan --copy-to`, `--move-to` and `--symlink-to` say how many images were skipped.
+- Garment detection keeps the long edge of a very thin image at the model's cap, instead of shrinking it with the
+  rounded short edge.
+
 ## [0.29.0] - 2026-12-26
 
 **Upgrading, in short:** the `CURATOR_*` variables are now `ARGUS_CURATOR_*`. The old names still work, except in a

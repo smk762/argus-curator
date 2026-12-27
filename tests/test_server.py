@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -2511,9 +2512,38 @@ def test_a_delete_during_a_save_leaves_no_embeddings_held(tmp_path: Path, monkey
 def test_deleting_a_scan_waits_for_a_row_delete_in_flight(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """``DELETE /scan/{id}`` waits on ``cache_lock`` for an in-flight row delete, so the save never revives it."""
     from argus_curator import scanner
+    from argus_curator.server import app as app_mod
+
+    blocked = threading.Event()
+
+    class SignallingLock:
+        """A lock that says when a thread has to wait for it."""
+
+        def __init__(self) -> None:
+            self._lock = threading.Lock()
+
+        def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+            if self._lock.acquire(blocking=False):
+                return True
+            if not blocking:
+                return False
+            blocked.set()
+            return self._lock.acquire(timeout=timeout)
+
+        def release(self) -> None:
+            self._lock.release()
+
+        def __enter__(self) -> bool:
+            return self.acquire()
+
+        def __exit__(self, *exc: object) -> None:
+            self.release()
 
     root, cache = _seed_delete_scan(tmp_path)
-    app = create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root), allow_delete=True)
+    with monkeypatch.context() as patched:
+        # Only the locks the app makes for itself, cache_lock among them.
+        patched.setattr(app_mod, "threading", SimpleNamespace(**{**vars(threading), "Lock": SignallingLock}))
+        app = create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root), allow_delete=True)
     client = TestClient(app)
     real_drop = scanner.drop_results
     deleting: list[threading.Thread] = []
@@ -2521,13 +2551,14 @@ def test_deleting_a_scan_waits_for_a_row_delete_in_flight(tmp_path: Path, monkey
 
     def drop_results(*args: object, **kwargs: object) -> None:
         if not deleting:
+            blocked.clear()
             deleting.append(
                 threading.Thread(target=lambda: answers.append(TestClient(app).delete("/scan/scan").status_code))
             )
             deleting[0].start()
-            # Give DELETE a moment to reach cache_lock; it must stay blocked until drop+save completes.
-            deleting[0].join(timeout=0.1)
-            assert deleting[0].is_alive() and answers == []
+            # The row delete holds cache_lock here, so DELETE has to reach it and wait.
+            assert blocked.wait(10), "DELETE never waited on cache_lock"
+            assert answers == []
         real_drop(*args, **kwargs)
 
     monkeypatch.setattr(scanner, "drop_results", drop_results)

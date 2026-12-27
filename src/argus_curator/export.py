@@ -29,13 +29,17 @@ from argus_curator.export_io import (
     MANIFEST_NAME,
     REPORT_NAME,
     RUN_STATS_NAME,
+    MoveConflict,
     ProgressFn,
     plan_dest_paths,
+    refuse_replacing,
+    refuse_replacing_text,
     text_cell,
     transfer_one,
     write_text_atomically,
 )
 from argus_curator.models import (
+    ExportConflict,
     ExportMode,
     ExportRequest,
     ExportResult,
@@ -91,6 +95,16 @@ def _sidecar_users(results: list[ImageResult]) -> Counter[Path]:
     return users
 
 
+def _pseudonymised(side: Path, provenance: Provenance | None) -> str:
+    """The ``<stem>.json`` *side* as a consented export writes it, its ``provenance`` swapped for *provenance*."""
+    data = json.loads(side.read_text(encoding="utf-8"))
+    if isinstance(data, dict) and "provenance" in data:
+        if provenance is None:
+            raise ValueError("its sidecar names a provenance the consent hold does not cover")
+        data["provenance"] = provenance.model_dump(mode="json")
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
 def _write_pseudonymised_sidecar(side: Path, target: Path, provenance: Provenance | None) -> None:
     """Write a copy of the ``<stem>.json`` *side* to *target*, its ``provenance`` swapped for *provenance*.
 
@@ -103,16 +117,39 @@ def _write_pseudonymised_sidecar(side: Path, target: Path, provenance: Provenanc
     Raises when the sidecar has a provenance and *provenance* is None (the image is not
     one the hold covers), so the name is never carried; and when *target* is *side*.
     """
-    data = json.loads(side.read_text(encoding="utf-8"))
-    if isinstance(data, dict) and "provenance" in data:
-        if provenance is None:
-            raise ValueError("its sidecar names a provenance the consent hold does not cover")
-        data["provenance"] = provenance.model_dump(mode="json")
+    text = _pseudonymised(side, provenance)
     if target.exists() and not target.is_symlink() and os.path.samefile(target, side):
         raise shutil.SameFileError(f"{target} is the source sidecar")
     # A predictable temp name is a link someone can plant; the atomic writer
     # refuses to follow one, and replaces a link at *target* rather than writing through it.
-    write_text_atomically(target, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    write_text_atomically(target, text)
+
+
+def _refuse_split_move(src: Path, dst: Path, rel_path: str, carry: bool, consent: ConsentHold | None) -> None:
+    """Raise :class:`MoveConflict` unless *src* can land at *dst* with only its own sidecars beside it.
+
+    An image moves whole or not at all. Beside a sidecar that is not its own (``a.jpg``
+    moved where an earlier ``a.png`` left its ``a.txt``) it would read as captioned by it,
+    and what writes there next would destroy it: curator's XMP merge, or lens captioning
+    the export (``caption_url``), which writes ``<stem>.txt`` without looking.
+    """
+    refuse_replacing(src, dst)
+    for name in _SIDECAR_NAMES:
+        side, target = name(src), name(dst)
+        if target.is_symlink() or not target.is_file():
+            continue
+        if side.exists() and os.path.samefile(side, target):
+            continue  # moved onto itself, which transfer_one answers
+        if not carry or not side.is_file():
+            raise MoveConflict(target)
+        if consent is None or side.suffix.lower() != ".json":
+            refuse_replacing(side, target)
+            continue
+        try:
+            text = _pseudonymised(side, consent.provenance.get(rel_path))
+        except ValueError as exc:  # not carried at all, so the one there is another image's
+            raise MoveConflict(target) from exc
+        refuse_replacing_text(text, target)
 
 
 def _carry_sidecars(
@@ -127,10 +164,11 @@ def _carry_sidecars(
 
     Same mode and the same overwrite semantics as the image (:func:`transfer_one`):
     an existing destination sidecar is replaced, as an existing destination
-    image would be. The exception is ``mode="symlink"``: sidecars are *copied*,
-    because downstream tools (argus-lens captioning) write ``<stem>.txt`` /
-    ``.json`` beside the exported image, and through a link that write would
-    land in the source library. Called only after the image landed; a sidecar that fails is
+    image would be; under a move the two hold the same (:func:`_refuse_split_move`).
+    The exception is ``mode="symlink"``: sidecars are *copied*, because downstream
+    tools (argus-lens captioning) write ``<stem>.txt`` / ``.json`` beside the
+    exported image, and through a link that write would land in the source
+    library. Called only after the image landed; a sidecar that fails is
     logged and counted, never undoing the image.
 
     *waiting* counts the images that still need each sidecar where it is (see
@@ -782,6 +820,7 @@ def export_selection(
     sidecars_carried = 0
     sidecars_failed = 0
     cropped = 0
+    conflicts: list[ExportConflict] = []
     transferred: list[ImageResult] = []
     waiting = _sidecar_users(results) if req.carry_sidecars and req.mode == "move" else Counter()
     for i, r in enumerate(selected):
@@ -796,6 +835,9 @@ def export_selection(
                     crops.write_cropped(src, dst, r.crop)
                     cropped += 1
                 else:
+                    if req.mode == "move":
+                        hold = gate.consent if gate is not None else None
+                        _refuse_split_move(src, dst, r.rel_path, req.carry_sidecars, hold)
                     transfer_one(src, dst, req.mode)
                 copied += 1
                 transferred.append(r)
@@ -803,6 +845,8 @@ def export_selection(
                     moved.append(r.rel_path)
             except Exception as exc:
                 logger.warning("export_transfer_failed", rel_path=r.rel_path, error=str(exc))
+                if isinstance(exc, MoveConflict):
+                    conflicts.append(exc.report(r.rel_path, dest_root))
                 skipped += 1
             else:
                 # Carry first, then merge: write_xmp then lands on the carried
@@ -833,7 +877,9 @@ def export_selection(
     exported_abs = {rel: str(dest_abs_root / dest) for rel, dest in exported.items()}
 
     manifest_path: Path | None = None
-    if req.write_manifest:
+    # A move refused in full changed nothing, so what an earlier export wrote there still stands.
+    refused = bool(conflicts) and not transferred
+    if req.write_manifest and not refused:
         manifest_path = dest_root / MANIFEST_NAME
         write_manifest(
             transferred,
@@ -851,7 +897,7 @@ def export_selection(
     run_stats_path: Path | None = None
     # Only where the export produced a folder: a run that transferred nothing
     # and wrote no manifest should not create dest just to hold the stats.
-    if req.run_stats is not None and (transferred or req.write_manifest):
+    if req.run_stats is not None and not refused and (transferred or req.write_manifest):
         target = dest_root / RUN_STATS_NAME
         try:
             write_text_atomically(target, json.dumps(req.run_stats, indent=2, ensure_ascii=False) + "\n")
@@ -879,6 +925,7 @@ def export_selection(
         manifest_path=str(manifest_path) if manifest_path else None,
         copied=copied,
         skipped=skipped,
+        conflicts=conflicts,
         dest=str(dest_root.resolve()) if dest_root.exists() else str(dest_root),
         mode=req.mode,
         selected_rel_paths=sorted(selected_rel),

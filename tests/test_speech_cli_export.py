@@ -137,6 +137,17 @@ def test_cli_speech_export_moves_clips_out_of_the_source(tmp_path: Path, cache: 
     assert not list((root / "clips").glob("*.wav"))
 
 
+def test_cli_speech_move_names_every_clip_it_left_behind(tmp_path: Path, cache: Path) -> None:
+    root = _corpus(tmp_path / "corpus", SPEAKERS[:1])
+    taken = tmp_path / "out" / "clips" / "s1_0.wav"
+    taken.parent.mkdir(parents=True)
+    taken.write_bytes(b"an earlier clip")
+    result = _run(root, "--move-to", str(tmp_path / "out"), *CORPUS_FLAGS)
+    assert result.exit_code == 0, result.output
+    assert "clips/s1_0.wav stayed in the source; kept clips/s1_0.wav" in result.output
+    assert taken.read_bytes() == b"an earlier clip" and (root / "clips" / "s1_0.wav").is_file()
+
+
 @pytest.mark.usefixtures("fake_speakers")
 def test_cli_speech_export_under_a_voice_consent_record(tmp_path: Path, cache: Path) -> None:
     root = _corpus(tmp_path / "corpus", SPEAKERS[:3])

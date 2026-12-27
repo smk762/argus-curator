@@ -86,14 +86,13 @@ def resize_size(width: int, height: int) -> tuple[int, int]:
     give 0 for a sliver-thin panorama, which no model can take.
     """
     short, long_ = min(width, height), max(width, height)
-    size = SHORT_EDGE
-    if long_ / short * size > MAX_EDGE:
-        size = int(round(MAX_EDGE * short / long_))
-    if width < height:
-        new_w, new_h = size, int(size * height / width)
+    if long_ / short * SHORT_EDGE > MAX_EDGE:
+        # The long edge is the cap itself, never the rounded short edge scaled back up:
+        # on a sliver that rounding is most of the short edge, and shrank the long one.
+        new_short, new_long = int(round(MAX_EDGE * short / long_)), MAX_EDGE
     else:
-        new_w, new_h = int(size * width / height), size
-    new_w, new_h = min(MAX_EDGE, new_w), min(MAX_EDGE, new_h)
+        new_short, new_long = SHORT_EDGE, int(SHORT_EDGE * long_ / short)
+    new_w, new_h = (new_short, new_long) if width < height else (new_long, new_short)
     return max(MIN_EDGE, new_w - new_w % 16), max(MIN_EDGE, new_h - new_h % 16)
 
 

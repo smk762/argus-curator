@@ -27,6 +27,7 @@ from argus_curator.models import (
     VOICE_CONSENT_MAX_DISTANCE,
     ClipResult,
     ExportRequest,
+    ExportResult,
     ScanSummary,
     SpeechConfig,
     SpeechManifestRow,
@@ -606,6 +607,41 @@ def test_move_rows_read_from_the_destination(tmp_path: Path) -> None:
     for r in rows:
         assert r.abs_path == r.exported_abs_path and Path(r.abs_path).is_file()
         assert not (tmp_path / "src" / r.rel_path).exists()
+
+
+def test_a_second_move_keeps_the_first_moves_clip_and_transcript(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+
+    def move(folder: Path) -> ExportResult:
+        summary = _scan(_corpus(folder, SPEAKERS[:1]))
+        for wav in folder.rglob("*.wav"):
+            wav.write_bytes(wav.read_bytes() + folder.name.encode())  # each corpus has its own bytes
+        return export_speech(summary, ExportRequest(scan_id=summary.scan_id, dest=str(out), mode="move", speech=CORPUS))
+
+    assert move(tmp_path / "one").copied == CLIPS_PER_SPEAKER
+    for txt in out.rglob("*.txt"):
+        txt.write_text("edited after the first move\n", encoding="utf-8")
+    before = {p: p.read_bytes() for p in out.rglob("*") if p.suffix in (".wav", ".txt")}
+    result = move(tmp_path / "two")
+    assert result.copied == 0 and result.skipped == CLIPS_PER_SPEAKER == len(result.conflicts)
+    assert result.manifest_path is None and (out / "speech_manifest.jsonl").read_text(encoding="utf-8").strip()
+    assert {p: p.read_bytes() for p in out.rglob("*") if p.suffix in (".wav", ".txt")} == before
+    assert len(list((tmp_path / "two").rglob("*.wav"))) == CLIPS_PER_SPEAKER
+
+
+def test_a_move_never_replaces_another_formats_transcript(tmp_path: Path) -> None:
+    """s1_0.wav moved where s1_0.flac already sits: they share s1_0.txt, which is the flac's."""
+    summary = _scan(_corpus(tmp_path / "src", SPEAKERS[:1]))
+    clips = tmp_path / "out" / "clips"
+    clips.mkdir(parents=True)
+    (clips / "s1_0.flac").write_bytes(b"an earlier clip")
+    (clips / "s1_0.txt").write_text("what the flac says\n", encoding="utf-8")
+    req = ExportRequest(scan_id=summary.scan_id, dest=str(tmp_path / "out"), mode="move", speech=CORPUS)
+    result = export_speech(summary, req)
+    assert (result.copied, result.skipped) == (CLIPS_PER_SPEAKER - 1, 1)
+    assert [(c.source, c.kept) for c in result.conflicts] == [("clips/s1_0.wav", "clips/s1_0.txt")]
+    assert (clips / "s1_0.txt").read_text(encoding="utf-8") == "what the flac says\n"
+    assert not (clips / "s1_0.wav").exists() and (tmp_path / "src" / "clips" / "s1_0.wav").is_file()
 
 
 def test_a_failed_transfer_has_no_row_and_leaves_no_transcript(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

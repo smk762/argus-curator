@@ -84,6 +84,18 @@ def test_carry_sidecars_and_run_stats_on_a_copy(dataset: Path, tmp_path: Path) -
     assert json.loads((dest / "run_stats.json").read_text()) == {"session": "cli"}
 
 
+def test_a_move_names_every_file_it_left_behind(dataset: Path, tmp_path: Path) -> None:
+    dest = tmp_path / "out"
+    taken = dest / "personA" / "s2" / "img.png"
+    taken.parent.mkdir(parents=True)
+    taken.write_bytes(b"an earlier image")
+    result = runner.invoke(app, ["scan", str(dataset), "--min-score", "0", "--move-to", str(dest)])
+    assert result.exit_code == 0, result.output
+    assert ", 1 skipped -> " in result.output and "1 file(s) were not moved" in result.output
+    assert "personA/s2/img.png stayed in the source; kept personA/s2/img.png" in result.output
+    assert taken.read_bytes() == b"an earlier image" and (dataset / "personA" / "s2" / "img.png").is_file()
+
+
 def test_run_stats_must_be_a_json_object(dataset: Path, tmp_path: Path) -> None:
     stats = tmp_path / "stats.json"
     stats.write_text("[1, 2]")
