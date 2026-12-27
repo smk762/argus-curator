@@ -138,12 +138,42 @@ def _same_entry(a: Path, b: Path) -> bool:
         return False
 
 
+def refuse_replacing(src: Path, dst: Path) -> None:
+    """Raise :class:`FileExistsError` when a move of *src* would replace a different file at *dst*.
+
+    An earlier move left no source behind, so that file may be the only copy.
+    A link at *dst*, or a file with the same bytes, may be replaced.
+    """
+    if dst.is_file() and not dst.is_symlink() and not filecmp.cmp(src, dst, shallow=False):
+        raise FileExistsError(f"{dst} already holds a different file; a move never replaces one")
+
+
+def _move_file(src: Path, dst: Path) -> None:
+    """Move *src* to *dst*; one that fails leaves nothing new at *dst*.
+
+    ``shutil.move`` copies straight onto *dst* across filesystems, so a full disk left
+    part of the file there, which every retry then refused to replace.
+    """
+    try:
+        os.rename(src, dst)
+        return
+    except OSError:
+        pass  # another filesystem: copy, as shutil.move does
+    tmp = dst.with_name(f".{dst.name}.{secrets.token_hex(8)}.tmp")
+    try:
+        shutil.copy2(src, tmp)
+        os.replace(tmp, dst)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    src.unlink()
+
+
 def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
     """Put *src* at *dst* by *mode*, never deleting the source it was to copy or link.
 
     ``copy`` and ``symlink`` replace a file already at *dst*. ``move`` replaces only a
-    link or a file with the same bytes, and raises :class:`FileExistsError` for any other:
-    an earlier move left no source behind, so that file may be the only copy.
+    link or a file with the same bytes (:func:`refuse_replacing`).
     """
     dst.parent.mkdir(parents=True, exist_ok=True)
     # A source that is itself a link may be dst (dest == source folder, or a parent
@@ -161,15 +191,13 @@ def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
         if target is not None and target == dst.parent.resolve() / dst.name:
             raise shutil.SameFileError(f"{src} resolves to {dst}")
         if dst.is_symlink():
-            # A link left by an earlier symlink export: across filesystems shutil.move
-            # falls back to copy2, which would write through it onto the link's target.
+            # A link left by an earlier symlink export.
             dst.unlink()
         elif dst.exists() and os.path.samefile(src, dst):
             # src is a link to the file at dst (a symlink export moved back into its
             # source): renaming it over dst would replace the data with a link to itself.
             raise shutil.SameFileError(f"{dst} is the source file")
-        elif dst.is_file() and not filecmp.cmp(src, dst, shallow=False):
-            raise FileExistsError(f"{dst} already holds a different file; a move never replaces one")
+        refuse_replacing(src, dst)
         if target is not None:
             # Renaming the link keeps its text, and a relative target would then
             # resolve against dst's folder and dangle. Link dst to the resolved
@@ -183,7 +211,7 @@ def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
                 raise
             src.unlink()
         else:
-            shutil.move(str(src), str(dst))
+            _move_file(src, dst)
     elif mode == "symlink":
         target = src.resolve()
         if dst.is_symlink():

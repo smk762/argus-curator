@@ -209,7 +209,7 @@ def _scan_exposed_minors(monkeypatch: pytest.MonkeyPatch, save, chunk) -> ScanSu
 
     from argus_curator import faces as faces_mod
     from argus_curator import nsfw as nsfw_mod
-    from argus_curator.models import FaceAttributes, FaceDetection, NsfwConfig
+    from argus_curator.models import EraxResult, FaceAttributes, FaceDetection, NsfwConfig
 
     aged = threading.Event()
 
@@ -225,6 +225,8 @@ def _scan_exposed_minors(monkeypatch: pytest.MonkeyPatch, save, chunk) -> ScanSu
         assert aged.wait(10)
         for i, r in enumerate(results):
             r.nsfw = NsfwResult(exposed_score=0.9, labels={"FEMALE_BREAST_EXPOSED": 0.9})
+            r.erax = EraxResult(labels={"nipple": 0.9})
+            r.erax_filled = True
             on_done(r, i + 1, len(results))
         return True
 
@@ -271,7 +273,7 @@ def test_an_under_18_exposure_is_saved_before_its_chunk_goes_out(
 
 
 def test_an_under_18_exposure_that_could_not_be_saved_goes_out_unscored(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No score keeps the frame held in a viewer; the returned summary still has the verdict."""
+    """No score, nor a rating read off it, keeps the frame held in a viewer; the summary still has the verdict."""
 
     def broken(summary: ScanSummary) -> None:
         raise OSError("cache full")
@@ -279,6 +281,7 @@ def test_an_under_18_exposure_that_could_not_be_saved_goes_out_unscored(monkeypa
     sent: list[dict] = []
     summary = _scan_exposed_minors(monkeypatch, broken, lambda payload: sent.extend(payload["results"]))
     assert sent and _exposed(sent) == set()
+    assert {(r["nsfw"], r["content_rating"], r["erax"], r["erax_filled"]) for r in sent} == {(None, None, None, False)}
     assert len(_exposed([r.model_dump(mode="json") for r in summary.results])) == len(summary.results)
 
 

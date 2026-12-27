@@ -339,6 +339,23 @@ def test_move_gives_a_shared_sidecar_to_every_image(tmp_path: Path) -> None:
     assert not side.exists()  # the last image took the original
 
 
+def test_move_never_replaces_a_different_caption_with_a_shared_one(tmp_path: Path) -> None:
+    """A shared sidecar goes by copy while another image waits for it, and must be held to the move's rule."""
+    first, second, side = _shared_pair(tmp_path)
+    dest = tmp_path / "out"
+    dest.mkdir()
+    (dest / "photo.txt").write_text("the only copy of an earlier caption")
+    result = export_selection(
+        _summary(tmp_path, [first, second]),
+        ExportRequest(scan_id="s", dest=str(dest), mode="move", selection=["photo.jpg"], carry_sidecars=True),
+    )
+
+    assert result.exported_paths == {"photo.jpg": "photo.jpg"}
+    assert (result.sidecars_carried, result.sidecars_failed) == (0, 1)
+    assert (dest / "photo.txt").read_text() == "the only copy of an earlier caption"
+    assert side.read_text() == "shared caption"
+
+
 def test_move_counts_down_a_sidecar_three_images_share(tmp_path: Path) -> None:
     first, second, side = _shared_pair(tmp_path)
     third = _image(tmp_path / "src" / "photo.webp")
@@ -502,7 +519,7 @@ def test_a_seed_copy_that_fails_leaves_no_partial_sidecar(tmp_path: Path, monkey
 def test_a_move_across_filesystems_never_writes_through_a_stale_link(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """shutil.move falls back to copy2 on EXDEV; through a link left at dst that overwrote the link's target."""
+    """A move copies on EXDEV; through a link left at dst that overwrote the link's target."""
     import errno
     import os
 
@@ -524,6 +541,35 @@ def test_a_move_across_filesystems_never_writes_through_a_stale_link(
     assert other.read_bytes() == b"another original"
     assert not dst.is_symlink() and dst.read_bytes() == b"the moved image"
     assert not src.exists()
+
+
+def test_a_move_that_dies_across_filesystems_can_be_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A partial copy left at dst would read as a different file, which no retry may replace."""
+    import errno
+    import os
+    import shutil
+
+    src, dst = tmp_path / "photo.png", tmp_path / "out" / "photo.png"
+    src.write_bytes(b"the moved image")
+
+    def cross_device(a: object, b: object) -> None:
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    def full_disk(a: object, b: object, **kwargs: object) -> None:
+        Path(str(b)).write_bytes(b"the mo")
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(os, "rename", cross_device)
+    with monkeypatch.context() as full:
+        full.setattr(shutil, "copy2", full_disk)
+        with pytest.raises(OSError, match="No space left"):
+            export_io.transfer_one(src, dst, "move")
+    assert list(dst.parent.iterdir()) == [] and src.read_bytes() == b"the moved image"
+    export_io.transfer_one(src, dst, "move")
+    assert dst.read_bytes() == b"the moved image" and not src.exists()
+    assert list(dst.parent.iterdir()) == [dst]
 
 
 def test_a_manifest_row_that_raises_leaves_the_last_manifest_whole(tmp_path: Path) -> None:

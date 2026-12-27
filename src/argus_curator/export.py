@@ -31,6 +31,7 @@ from argus_curator.export_io import (
     RUN_STATS_NAME,
     ProgressFn,
     plan_dest_paths,
+    refuse_replacing,
     text_cell,
     transfer_one,
     write_text_atomically,
@@ -161,6 +162,8 @@ def _carry_sidecars(
             if consent is not None and side.suffix.lower() == ".json":
                 _write_pseudonymised_sidecar(side, target, consent.provenance.get(rel_path))
             else:
+                if mode == "move":
+                    refuse_replacing(side, target)  # a shared one goes by copy, which would replace it
                 # A symlinked image is read-only by nature; a symlinked sidecar would be a write path into the source.
                 transfer_one(side, target, "copy" if mode == "symlink" or waiting[side] > 1 else mode)
             waiting[side] -= 1

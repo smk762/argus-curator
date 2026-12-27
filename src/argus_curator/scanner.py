@@ -886,9 +886,13 @@ def scan_items(
             elif save is not None and (unsaved := exposed - blocked_on_disk):
                 # The save failed, so the server would still serve these: they go out
                 # with no score, which keeps the frame held, until the final result.
-                for sent in payload["results"]:
-                    if sent["rel_path"] in unsaved:
-                        sent["nsfw"] = None
+                # They alone are dumped again (content_rating is read off nsfw): another
+                # row could have become an exposure since ``exposed`` was read.
+                held = {"nsfw": None, "erax": None, "erax_filled": False}
+                payload["results"] = [
+                    row.model_copy(update=held).model_dump(mode="json") if row.rel_path in unsaved else sent
+                    for row, sent in zip(batch, payload["results"], strict=True)
+                ]
             _emit_chunk(chunk, payload)
 
     # Phase 1: per-image scoring. Batches land in the grid while later phases run.
