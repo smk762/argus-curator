@@ -426,6 +426,70 @@ def test_frame_rule_is_a_hard_exclusion(monkeypatch: pytest.MonkeyPatch, mode: s
         assert why["beside.jpg"] == "minor-exposed"
 
 
+def _aged(rel: str, years: float, *, passed: bool = True, body_only: bool = False) -> ImageResult:
+    """An image with no nudity reading and one MiVOLO age."""
+    from argus_curator.models import FaceAttributes, FaceDetection, PersonDetection
+
+    image = _img(rel, None)
+    image.passed = passed
+    if body_only:
+        image.people = [PersonDetection(bbox=[0, 0, 10, 10], det_score=0.9, age_years=years)]
+    else:
+        attrs = FaceAttributes(age_years=years, age_source="mivolo")
+        image.faces = [FaceDetection(bbox=[0, 0, 10, 10], det_score=0.9, primary=True, attributes=attrs)]
+        image.primary_face_attributes = attrs
+    return image
+
+
+def _summary(results: list[ImageResult], *, nsfw_ran: bool) -> ScanSummary:
+    return ScanSummary(
+        scan_id="s",
+        folder="/d",
+        target_profile=TargetProfile(),
+        config=ScanConfig(),
+        faces_config=FaceConfig(),
+        nsfw_config=NsfwConfig(enabled=nsfw_ran),
+        total=len(results),
+        passed=len(results),
+        rejected=0,
+        duplicates=0,
+        similar_clusters=0,
+        results=results,
+    )
+
+
+@pytest.mark.parametrize("mode", ["frame", "overlap"])
+def test_under_18_whose_nudity_check_failed_is_never_kept(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    monkeypatch.setenv("ARGUS_CURATOR_MINOR_EXPOSED", mode)
+    rows = [_aged("young.jpg", 15.0), _aged("body.jpg", 9.0, body_only=True), _aged("adult.jpg", 30.0)]
+    # Read back from JSON: a scan stored before the rule names no failed check.
+    stored = _summary(rows, nsfw_ran=True).model_dump(mode="json")
+    for row in stored["results"]:
+        row["nudenet_failed"] = False
+    results = ScanSummary.model_validate(stored).results
+    # The most permissive request: no NSFW filter, no score floor.
+    selected, why = decide_selection(results, ExportRequest(dest="/o", min_score=0.0), 0.0)
+    assert [r.rel_path for r in selected] == ["adult.jpg"]
+    assert why["young.jpg"] == why["body.jpg"] == "minor-unchecked"
+
+
+def test_an_erax_reading_does_not_stand_in_for_a_failed_check_on_an_under_18_frame() -> None:
+    image = _aged("young.jpg", 15.0)
+    image.nsfw, image.nudenet_failed = nsfw.to_result([]), True
+    _, why = decide_selection([image], ExportRequest(dest="/o", min_score=0.0), 0.0)
+    assert why["young.jpg"] == "minor-unchecked"
+
+
+def test_only_a_failed_check_makes_an_under_18_frame_unchecked() -> None:
+    # NudeNet never ran: nothing failed, and a set of children's portraits stays usable.
+    [off] = _summary([_aged("young.jpg", 15.0)], nsfw_ran=False).results
+    selected, _ = decide_selection([off], ExportRequest(dest="/o", min_score=0.0), 0.0)
+    assert off.nudenet_failed is False and [r.rel_path for r in selected] == ["young.jpg"]
+    # A rejected frame is never sent, so its missing reading is no failure.
+    [rejected] = _summary([_aged("young.jpg", 15.0, passed=False)], nsfw_ran=True).results
+    assert rejected.nudenet_failed is False
+
+
 def test_no_nsfw_filter_keeps_unchecked_images() -> None:
     selected, _ = decide_selection([_img("a.jpg", None)], ExportRequest(dest="/o", min_score=0.0), 0.0)
     assert [r.rel_path for r in selected] == ["a.jpg"]

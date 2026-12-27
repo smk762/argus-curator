@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- An image with an age under 18 whose NudeNet check failed is never kept or exported (`minor-unchecked`). Without a
+  nudity filter on the request it was kept, because the under-18 rule had no reading to judge. Scans already saved are
+  covered. `nudenet_failed` is now true for every failed check, not only those EraX filled.
 - A streamed scan saves an under-18 exposure before the chunk that names it goes out, so `/image` and `/thumb` already
   block the frame when a client hears of it. If the save fails, the row goes out without any check's
   reading until the final result.

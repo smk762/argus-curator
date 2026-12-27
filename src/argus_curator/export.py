@@ -765,7 +765,7 @@ def export_selection(
         gate = face_source_gate(req, summary)
         refused = gate.excluded if gate is not None else {}
 
-        # A named list overrides neither the under-18 exposed rejection nor any reject.
+        # A named list overrides neither the under-18 rule nor any reject.
         keep_reason = {
             r.rel_path: hard_exclusion(r) or refused.get(r.rel_path) or ("" if r.rel_path in wanted else "not-selected")
             for r in results
