@@ -18,7 +18,8 @@ flattened, de-collided `img-1a2b3c4d.png` gets `img-1a2b3c4d.txt`):
 Sidecars are carried only for images whose transfer succeeded, and an existing
 destination sidecar is replaced, as an existing destination image is. A move
 is the exception: it never replaces a different sidecar already there, which
-counts as failed and stays in the source folder. A
+counts as failed, stays in the source folder and is named in
+`ExportResult.conflicts`. A
 sidecar that fails to transfer does not undo its image: it is logged and
 counted in `ExportResult.sidecars_failed`; `sidecars_carried` counts the ones
 that landed. Two images that share a stem in one folder (`a.jpg`, `a.png`)

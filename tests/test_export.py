@@ -329,8 +329,13 @@ def test_a_second_move_keeps_the_first_moves_image(dataset: Path, tmp_path: Path
     first, _ = move(dataset)
     assert first.copied >= 1
     before = {rel: (dest / rel).read_bytes() for rel in first.exported_paths}
+    assert first.conflicts == []
+    manifest = (dest / "manifest.jsonl").read_text()
     second, moved = move(other)
     assert second.copied == 0 and second.skipped == len(before) and moved == []
+    assert {(c.source, c.kept) for c in second.conflicts} == {(rel, rel) for rel in before}
+    # Nothing moved, so the first move's manifest still describes the folder.
+    assert second.manifest_path is None and (dest / "manifest.jsonl").read_text() == manifest
     assert {rel: (dest / rel).read_bytes() for rel in before} == before
     assert all((other / rel).is_file() for rel in before)
 

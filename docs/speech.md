@@ -517,7 +517,7 @@ source), before the clip, and removed if the clip's transfer fails. Then
 when asked. A move takes the moved clips out of the cached scan. Under
 `move` a source sidecar transcript stays in the source folder, and a clip is
 skipped rather than replace a different clip or transcript already at the
-destination. Consumers open
+destination (`ExportResult.conflicts` names both files). Consumers open
 clips by the relative export paths, and treat the `.txt` as authoritative if
 it later diverges from the row — [for consumers](#for-consumers).
 

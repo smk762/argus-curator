@@ -15,7 +15,7 @@ import os
 import shutil
 from collections import Counter
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 import structlog
@@ -29,6 +29,7 @@ from argus_curator.export_io import (
     MANIFEST_NAME,
     REPORT_NAME,
     RUN_STATS_NAME,
+    MoveConflict,
     ProgressFn,
     plan_dest_paths,
     refuse_replacing,
@@ -37,6 +38,7 @@ from argus_curator.export_io import (
     write_text_atomically,
 )
 from argus_curator.models import (
+    ExportConflict,
     ExportMode,
     ExportRequest,
     ExportResult,
@@ -123,8 +125,11 @@ def _carry_sidecars(
     rel_path: str,
     waiting: Counter[Path],
     consent: ConsentHold | None = None,
-) -> tuple[int, int]:
-    """Transfer the sidecars beside *src* to the matching names beside *dst*. Returns ``(carried, failed)``.
+) -> tuple[int, int, list[tuple[str, MoveConflict]]]:
+    """Transfer the sidecars beside *src* to the matching names beside *dst*.
+
+    Returns ``(carried, failed, conflicts)``: *conflicts* pairs each sidecar a move
+    refused, relative to the scanned folder, with why; they count in *failed* too.
 
     Same mode and the same overwrite semantics as the image (:func:`transfer_one`):
     an existing destination sidecar is replaced, as an existing destination
@@ -148,6 +153,7 @@ def _carry_sidecars(
     so no carried sidecar names the subject and the source is never changed.
     """
     carried = failed = 0
+    conflicts: list[tuple[str, MoveConflict]] = []
     seen: set[Path] = set()
     for name in _SIDECAR_NAMES:
         side = name(src)
@@ -171,7 +177,9 @@ def _carry_sidecars(
         except Exception as exc:
             logger.warning("export_sidecar_failed", rel_path=rel_path, sidecar=side.name, error=str(exc))
             failed += 1
-    return carried, failed
+            if isinstance(exc, MoveConflict):
+                conflicts.append((str(PurePosixPath(rel_path).with_name(side.name)), exc))
+    return carried, failed, conflicts
 
 
 def write_manifest(
@@ -790,6 +798,7 @@ def export_selection(
     sidecars_carried = 0
     sidecars_failed = 0
     cropped = 0
+    conflicts: list[ExportConflict] = []
     transferred: list[ImageResult] = []
     waiting = _sidecar_users(results) if req.carry_sidecars and req.mode == "move" else Counter()
     for i, r in enumerate(selected):
@@ -811,6 +820,8 @@ def export_selection(
                     moved.append(r.rel_path)
             except Exception as exc:
                 logger.warning("export_transfer_failed", rel_path=r.rel_path, error=str(exc))
+                if isinstance(exc, MoveConflict):
+                    conflicts.append(exc.report(r.rel_path, dest_root))
                 skipped += 1
             else:
                 # Carry first, then merge: write_xmp then lands on the carried
@@ -820,9 +831,10 @@ def export_selection(
                 if req.carry_sidecars:
                     carried_xmp = next((name(dst) for name in _XMP_NAMES if name(src).is_file()), None)
                     hold = gate.consent if gate is not None else None
-                    carried, failed = _carry_sidecars(src, dst, req.mode, r.rel_path, waiting, hold)
+                    carried, failed, refusals = _carry_sidecars(src, dst, req.mode, r.rel_path, waiting, hold)
                     sidecars_carried += carried
                     sidecars_failed += failed
+                    conflicts.extend(exc.report(side, dest_root) for side, exc in refusals)
                 if req.write_xmp and (data := xmp_data(r, req.face_names)) is not None:
                     try:
                         _write_export_sidecar(src, dst, data, carried=carried_xmp)
@@ -843,7 +855,9 @@ def export_selection(
     exported_abs = {rel: str(dest_abs_root / dest) for rel, dest in exported.items()}
 
     manifest_path: Path | None = None
-    if req.write_manifest:
+    # A move refused in full changed nothing, so what an earlier export wrote there still stands.
+    refused = bool(conflicts) and not transferred
+    if req.write_manifest and not refused:
         manifest_path = dest_root / MANIFEST_NAME
         write_manifest(
             transferred,
@@ -861,7 +875,7 @@ def export_selection(
     run_stats_path: Path | None = None
     # Only where the export produced a folder: a run that transferred nothing
     # and wrote no manifest should not create dest just to hold the stats.
-    if req.run_stats is not None and (transferred or req.write_manifest):
+    if req.run_stats is not None and not refused and (transferred or req.write_manifest):
         target = dest_root / RUN_STATS_NAME
         try:
             write_text_atomically(target, json.dumps(req.run_stats, indent=2, ensure_ascii=False) + "\n")
@@ -889,6 +903,7 @@ def export_selection(
         manifest_path=str(manifest_path) if manifest_path else None,
         copied=copied,
         skipped=skipped,
+        conflicts=conflicts,
         dest=str(dest_root.resolve()) if dest_root.exists() else str(dest_root),
         mode=req.mode,
         selected_rel_paths=sorted(selected_rel),

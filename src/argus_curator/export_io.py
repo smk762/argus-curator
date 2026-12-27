@@ -25,7 +25,7 @@ from typing import Any
 import structlog
 from argus_cortex.fs import write_atomic
 
-from argus_curator.models import ExportMode, ImageResult
+from argus_curator.models import ExportConflict, ExportMode, ImageResult
 
 logger = structlog.get_logger()
 
@@ -138,15 +138,26 @@ def _same_entry(a: Path, b: Path) -> bool:
         return False
 
 
+class MoveConflict(FileExistsError):
+    """A move would have replaced a different file, *kept*, at the destination."""
+
+    def __init__(self, kept: Path) -> None:
+        super().__init__(f"{kept} already holds a different file; a move never replaces one")
+        self.kept = kept
+
+    def report(self, source: str, dest_root: Path) -> ExportConflict:
+        return ExportConflict(source=source, kept=self.kept.relative_to(dest_root).as_posix())
+
+
 def refuse_replacing(src: Path, dst: Path) -> None:
-    """Raise :class:`FileExistsError` when a move of *src* would replace a different file at *dst*.
+    """Raise :class:`MoveConflict` when a move of *src* would replace a different file at *dst*.
 
     An earlier move left no source behind, so that file may be the only copy.
     A link at *dst*, or a file with the same bytes, may be replaced.
     """
     filecmp.clear_cache()  # it answers by path, size and mtime, so an old "same" could cover new bytes
     if dst.is_file() and not dst.is_symlink() and not filecmp.cmp(src, dst, shallow=False):
-        raise FileExistsError(f"{dst} already holds a different file; a move never replaces one")
+        raise MoveConflict(dst)
 
 
 def _move_file(src: Path, dst: Path) -> None:

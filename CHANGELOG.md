@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A move export no longer replaces a different file already at the destination, which could be the only copy of an
   image moved there earlier. That file is skipped and stays in the source, as does a carried sidecar in the same case,
-  and a speech clip whose name already has a different transcript there.
+  and a speech clip whose name already has a different transcript there. `ExportResult.conflicts` and the CLI name both
+  files. A move refused in full leaves the manifest already at the destination alone.
+- `scan --copy-to`, `--move-to` and `--symlink-to` say how many images were skipped.
 - Garment detection keeps the long edge of a very thin image at the model's cap, instead of shrinking it with the
   rounded short edge.
 

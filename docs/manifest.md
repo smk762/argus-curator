@@ -33,7 +33,9 @@ and never claims a file that is not on disk. Re-exporting into the same
 destination overwrites the files and rewrites the manifest; each export plans
 in isolation. A `move` is the exception: it never replaces a different file
 already at the destination, which may be the only copy of an earlier move. That
-image is skipped (counted in `skipped`) and stays in the source.
+image is skipped (counted in `skipped`, named in `ExportResult.conflicts`) and
+stays in the source. When every file is refused that way nothing was moved, so
+the manifest, report and run stats already there are left as they are.
 
 ## Example row
 

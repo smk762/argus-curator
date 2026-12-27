@@ -380,6 +380,7 @@ def test_move_never_replaces_a_different_caption_with_a_shared_one(tmp_path: Pat
 
     assert result.exported_paths == {"photo.jpg": "photo.jpg"}
     assert (result.sidecars_carried, result.sidecars_failed) == (0, 1)
+    assert [(c.source, c.kept) for c in result.conflicts] == [("photo.txt", "photo.txt")]
     assert (dest / "photo.txt").read_text() == "the only copy of an earlier caption"
     assert side.read_text() == "shared caption"
 

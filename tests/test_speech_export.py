@@ -623,7 +623,8 @@ def test_a_second_move_keeps_the_first_moves_clip_and_transcript(tmp_path: Path)
         txt.write_text("edited after the first move\n", encoding="utf-8")
     before = {p: p.read_bytes() for p in out.rglob("*") if p.suffix in (".wav", ".txt")}
     result = move(tmp_path / "two")
-    assert result.copied == 0 and result.skipped == CLIPS_PER_SPEAKER
+    assert result.copied == 0 and result.skipped == CLIPS_PER_SPEAKER == len(result.conflicts)
+    assert result.manifest_path is None and (out / "speech_manifest.jsonl").read_text(encoding="utf-8").strip()
     assert {p: p.read_bytes() for p in out.rglob("*") if p.suffix in (".wav", ".txt")} == before
     assert len(list((tmp_path / "two").rglob("*.wav"))) == CLIPS_PER_SPEAKER
 
@@ -638,6 +639,7 @@ def test_a_move_never_replaces_another_formats_transcript(tmp_path: Path) -> Non
     req = ExportRequest(scan_id=summary.scan_id, dest=str(tmp_path / "out"), mode="move", speech=CORPUS)
     result = export_speech(summary, req)
     assert (result.copied, result.skipped) == (CLIPS_PER_SPEAKER - 1, 1)
+    assert [(c.source, c.kept) for c in result.conflicts] == [("clips/s1_0.wav", "clips/s1_0.txt")]
     assert (clips / "s1_0.txt").read_text(encoding="utf-8") == "what the flac says\n"
     assert not (clips / "s1_0.wav").exists() and (tmp_path / "src" / "clips" / "s1_0.wav").is_file()
 
