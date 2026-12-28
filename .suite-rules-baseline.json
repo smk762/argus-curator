@@ -14,13 +14,19 @@
   "cortex-copy",
   "cortex-fs-copy",
   "cortex-private-import",
+  "cortex-read-copy",
   "cortex-util-copy",
+  "credential-plain-http",
   "data-path-join",
   "dockerfile-user-copy",
   "entrypoints-on-top",
   "handler-scans-all",
   "handrolled-health",
+  "http-middleware",
+  "inline-atomic-write",
+  "insightface-import",
   "inter-path-join",
+  "jsonl-splitlines",
   "missing-timeout",
   "model-call-bypass",
   "peer-url-fallback",
@@ -52,6 +58,66 @@
    "rule": "entrypoints-on-top",
    "path": "src/argus_curator/cli.py",
    "text": "\"\"\"argus-curator CLI \u2014 ``serve`` and ``scan`` (renamed curate_by_rating.py).\"\"\"",
+   "count": 1
+  },
+  {
+   "rule": "insightface-import",
+   "path": "src/argus_curator/bodies.py",
+   "text": "from insightface.model_zoo.person_detection import PersonDetection # noqa: F401",
+   "count": 1
+  },
+  {
+   "rule": "insightface-import",
+   "path": "src/argus_curator/bodies.py",
+   "text": "from insightface.model_zoo.person_detection import PersonDetection",
+   "count": 1
+  },
+  {
+   "rule": "insightface-import",
+   "path": "src/argus_curator/bodies.py",
+   "text": "from insightface.model_zoo.person_package import ensure_person_package # noqa: F401",
+   "count": 1
+  },
+  {
+   "rule": "insightface-import",
+   "path": "src/argus_curator/bodies.py",
+   "text": "from insightface.model_zoo.person_package import ensure_person_package",
+   "count": 1
+  },
+  {
+   "rule": "insightface-import",
+   "path": "src/argus_curator/faces.py",
+   "text": "from insightface.app import FaceAnalysis",
+   "count": 1
+  },
+  {
+   "rule": "insightface-import",
+   "path": "src/argus_curator/faces.py",
+   "text": "from insightface.utils import ensure_available",
+   "count": 1
+  },
+  {
+   "rule": "insightface-import",
+   "path": "src/argus_curator/faces.py",
+   "text": "import insightface # noqa: F401",
+   "count": 1
+  },
+  {
+   "rule": "jsonl-splitlines",
+   "path": "scripts/guard_eval.py",
+   "text": "for line in text.splitlines():",
+   "count": 1
+  },
+  {
+   "rule": "jsonl-splitlines",
+   "path": "scripts/guard_eval.py",
+   "text": "for n, line in enumerate(probes.read_text(encoding=\"utf-8\").splitlines(), 1):",
+   "count": 1
+  },
+  {
+   "rule": "jsonl-splitlines",
+   "path": "scripts/guard_eval.py",
+   "text": "rows = [json.loads(line) for line in args.report.read_text(encoding=\"utf-8\").splitlines() if line.strip()]",
    "count": 1
   },
   {
