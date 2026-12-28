@@ -32,6 +32,10 @@ def default_cache_dir() -> Path:
     return Path(os.path.expanduser("~/.cache/argus_curator/scans"))
 
 
+class SupersededError(RuntimeError):
+    """A snapshot was not stored: its scan was deleted, or saved again, while it was being written."""
+
+
 class ScanStore:
     """Persist and retrieve :class:`ScanSummary` objects by ``scan_id``."""
 
@@ -51,9 +55,10 @@ class ScanStore:
         # a delete landing between a save's two steps would leave the vectors of a
         # scan that is gone. Re-entrant, and always taken before _embeddings_lock.
         self._write_lock = threading.RLock()
-        # Temp files owned by saves still in flight, guarded by _write_lock, so
-        # delete() never unlinks a temp file a concurrent save is about to replace.
-        self._in_flight_temps: set[Path] = set()
+        # Saves still in flight, oldest first: temp file -> the scan file it is for,
+        # guarded by _write_lock. A delete, or a save that started later and landed
+        # first, takes a save out of here, and one no longer here must not land.
+        self._in_flight: dict[Path, Path] = {}
 
     def _hold_embeddings(self, summary: ScanSummary) -> None:
         """Keep *summary*'s embeddings, or prune the held ones to its rows.
@@ -94,27 +99,51 @@ class ScanStore:
     def _marker(self, scan_id: str) -> Path:
         return self._path(scan_id).with_suffix(".running")
 
-    def save(self, summary: ScanSummary) -> Path:
+    def save(self, summary: ScanSummary) -> Path | None:
+        """Store *summary*; ``None`` if its scan was deleted, or a later save of it landed, meanwhile."""
+        return self._save(summary, running=False)
+
+    def _save(self, summary: ScanSummary, *, running: bool) -> Path | None:
         path = self._path(summary.scan_id)
         # Replace atomically so a reader never sees a half-written summary. Each
         # writer has its own temp file: two saves of one scan (a running scan's
         # snapshot and a delete, say) must not write into, or move, each other's.
         tmp = self.cache_dir / f"{path.stem}.{uuid.uuid4().hex}.json.tmp"
         with self._write_lock:
-            self._in_flight_temps.add(tmp)
+            self._in_flight[tmp] = path
         try:
             with tmp.open("x", encoding="utf-8") as fh:
                 fh.write(summary.model_dump_json(context=STORE_CONTEXT))
             with self._write_lock:
-                tmp.replace(path)
-                self._hold_embeddings(summary)
+                if landed := tmp in self._in_flight:
+                    if running:
+                        # Marker first: a kill between the two then leaves nothing unmarked.
+                        self._marker(summary.scan_id).touch()
+                    tmp.replace(path)
+                    self._supersede(path, before=tmp)
+                    self._hold_embeddings(summary)
+            if not landed:
+                tmp.unlink(missing_ok=True)
+                logger.info("scan_save_superseded", scan_id=summary.scan_id)
+                return None
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise
         finally:
             with self._write_lock:
-                self._in_flight_temps.discard(tmp)
+                self._in_flight.pop(tmp, None)
         return path
+
+    def _supersede(self, path: Path, before: Path | None = None) -> None:
+        """Stop the saves of *path* in flight from landing: all, or those started before *before*'s.
+
+        Call with ``_write_lock`` held.
+        """
+        for tmp, target in list(self._in_flight.items()):
+            if tmp == before:
+                break
+            if target == path:
+                del self._in_flight[tmp]
 
     def _temps(self, scan_id: str) -> list[Path]:
         """This scan's temp files: ``<id>.<random>.json.tmp``, and the older ``<id>.json.tmp``."""
@@ -131,14 +160,19 @@ class ScanStore:
 
         The marker is a file of its own, not a field: rows are re-saved from
         loaded copies, and a stale copy must not make a finished scan look unfinished.
+
+        Raises :class:`SupersededError` if it did not land: the scanner sends an under-18
+        exposure out only once a snapshot holding it is on disk, so it must hear of that.
         """
-        # Marker first: a kill between the two then leaves nothing unmarked.
-        self._marker(summary.scan_id).touch()
-        return self.save(summary)
+        path = self._save(summary, running=True)
+        if path is None:
+            raise SupersededError(f"scan {summary.scan_id} was deleted or saved again meanwhile")
+        return path
 
     def mark_finished(self, scan_id: str) -> None:
         """The saved summary is the result: it survives :meth:`drop_unfinished` from now on."""
-        self._marker(scan_id).unlink(missing_ok=True)
+        with self._write_lock:
+            self._marker(scan_id).unlink(missing_ok=True)
 
     def drop_unfinished(self) -> int:
         """Remove scans a dead server left part-way. Returns how many had a snapshot.
@@ -215,23 +249,25 @@ class ScanStore:
         path = self._path(scan_id)
         with self._write_lock:
             # A save that failed part-way leaves this behind, and nothing else would remove it.
-            # Skip temp files owned by a save still in flight so it cannot raise FileNotFoundError.
+            # A save still in flight removes its own.
             for tmp in self._temps(scan_id):
-                if tmp not in self._in_flight_temps:
+                if tmp not in self._in_flight:
                     tmp.unlink(missing_ok=True)
             existed = path.exists()
             path.unlink(missing_ok=True)
+            self._supersede(path)  # or a save in flight would bring the scan back
             with self._embeddings_lock:
                 self._embeddings.pop(scan_id, None)
                 self._voice_windows.pop(scan_id, None)
-        # Last: if the snapshot would not go, the next start still knows to drop it.
-        self._marker(scan_id).unlink(missing_ok=True)
+            # Last: if the snapshot would not go, the next start still knows to drop it.
+            self._marker(scan_id).unlink(missing_ok=True)
         return existed
 
     def delete_all(self) -> int:
         """Remove every cached scan, half-written ones and markers included. Returns how many."""
         count = 0
         with self._write_lock:
+            self._in_flight.clear()  # no save in flight may bring a scan back
             with self._embeddings_lock:
                 self._embeddings.clear()
                 self._voice_windows.clear()

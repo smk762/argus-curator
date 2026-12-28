@@ -154,18 +154,25 @@ def refuse_replacing(src: Path, dst: Path) -> None:
 
     An earlier move left no source behind, so that file may be the only copy.
     A link at *dst*, or a distinct regular file with the same bytes, may be replaced.
+    A missing *src* is a conflict too: it cannot be shown to be those bytes.
     """
     filecmp.clear_cache()  # it answers by path, size and mtime, so an old "same" could cover new bytes
     if dst.is_symlink() or not dst.exists():
         return
-    src_stat, dst_stat = os.lstat(src), os.lstat(dst)
-    if (
-        not stat.S_ISREG(dst_stat.st_mode)
-        or not stat.S_ISREG(src_stat.st_mode)
-        or os.path.samestat(src_stat, dst_stat)
-        or not filecmp.cmp(src, dst, shallow=False)
-    ):
-        raise MoveConflict(dst)
+    dst_stat = os.lstat(dst)
+    # src may already be gone. lstat or filecmp.cmp would raise FileNotFoundError,
+    # which callers handling MoveConflict would miss, and dst may be the only copy.
+    try:
+        src_stat = os.lstat(src)
+        if (
+            not stat.S_ISREG(dst_stat.st_mode)
+            or not stat.S_ISREG(src_stat.st_mode)
+            or os.path.samestat(src_stat, dst_stat)
+            or not filecmp.cmp(src, dst, shallow=False)
+        ):
+            raise MoveConflict(dst)
+    except FileNotFoundError as exc:
+        raise MoveConflict(dst) from exc
 
 
 def refuse_replacing_text(text: str, dst: Path) -> None:

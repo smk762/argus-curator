@@ -264,13 +264,22 @@ def _ages(result: ImageResult) -> list[float | None]:
     return [*years, _mivolo_years(result.primary_face_attributes), *(person.age_years for person in result.people)]
 
 
-def minor_unchecked(result: ImageResult) -> bool:
-    """True when a MiVOLO age under 18 is in a frame whose NudeNet check failed.
+def has_minor_age(result: ImageResult) -> bool:
+    """True when any MiVOLO age read in *result* is under 18."""
+    return any(_young_mivolo(age) for age in _ages(result))
 
-    :func:`minor_exposed` has no reading to judge there. A scan that did not run
-    NudeNet is not a failed check, so it flags nothing.
+
+def minor_unchecked(result: ImageResult) -> bool:
+    """True when a MiVOLO age under 18 is in a frame whose NudeNet check failed or did not run.
+
+    :func:`minor_exposed` has no reading to judge there; the rule fails closed.
     """
-    return result.nudenet_failed and any(_young_mivolo(age) for age in _ages(result))
+    return result.nudenet_failed and has_minor_age(result)
+
+
+def minor_withheld(result: ImageResult, mode: MinorExposedMode | None = None) -> bool:
+    """True when the server must not show the frame: :func:`minor_exposed`, or :func:`minor_unchecked`."""
+    return minor_exposed(result, mode) or minor_unchecked(result)
 
 
 def minor_exposed(result: ImageResult, mode: MinorExposedMode | None = None) -> bool:

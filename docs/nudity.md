@@ -76,7 +76,7 @@ reviewed by hand:
 |---|---|---|
 | Median exposed score | 0.43 | 0.54 |
 | Dropped at 0.5 | 133 | 153 |
-| Right on the 38 disagreements | 9 | 30 |
+| Right on the 38 disagreements | 8 | 30 |
 
 - 640m was right on all 29 images only it dropped: 320n had missed them.
 - Of the 9 only 320n dropped, 8 were exposed. 640m scored them 0.27–0.49 (or 0,

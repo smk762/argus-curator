@@ -147,6 +147,43 @@ def test_an_existing_destination_sidecar_is_replaced_like_the_image(tmp_path: Pa
     assert (dest / "photo.txt").read_text() == "new caption"
 
 
+def test_copy_mode_replaces_a_differing_destination_sidecar(tmp_path: Path) -> None:
+    """In copy/symlink mode a pre-existing destination sidecar is always replaced, even if it differs."""
+    img = _image(tmp_path / "src" / "photo.png")
+    Path(img.abs_path).with_suffix(".txt").write_text("new caption")
+    dest = tmp_path / "out"
+    dest.mkdir()
+    (dest / "photo.png").write_bytes(b"old image")
+    (dest / "photo.txt").write_text("old caption")
+    result = export_selection(
+        _summary(tmp_path, [img]),
+        ExportRequest(scan_id="s", dest=str(dest), min_score=0.0, carry_sidecars=True),
+    )
+    assert result.sidecars_carried == 1
+    # The destination sidecar is replaced with the source's content.
+    assert (dest / "photo.txt").read_text() == "new caption"
+
+
+def test_move_mode_conflicts_on_a_differing_destination_sidecar(tmp_path: Path) -> None:
+    """In move mode a pre-existing destination sidecar that differs from the source's causes a conflict."""
+    img = _image(tmp_path / "src" / "photo.png")
+    Path(img.abs_path).with_suffix(".txt").write_text("new caption")
+    dest = tmp_path / "out"
+    dest.mkdir()
+    (dest / "photo.png").write_bytes(b"old image")
+    (dest / "photo.txt").write_text("old caption")
+    result = export_selection(
+        _summary(tmp_path, [img]),
+        ExportRequest(scan_id="s", dest=str(dest), mode="move", min_score=0.0, carry_sidecars=True),
+    )
+    # The move is refused: image and sidecar stay in source, reported as conflict.
+    assert result.copied == 0 and result.skipped == 1
+    assert len(result.conflicts) == 1
+    assert result.conflicts[0].source == "photo.png"
+    assert Path(img.abs_path).exists()  # image stayed in source
+    assert Path(img.abs_path).with_suffix(".txt").exists()  # sidecar stayed in source
+
+
 def test_a_failed_sidecar_does_not_undo_the_image(tmp_path: Path) -> None:
     img = _image(tmp_path / "src" / "photo.png")
     Path(img.abs_path).with_suffix(".txt").write_text("caption")

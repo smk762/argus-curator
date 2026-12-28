@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `GET /image` refuses, and `/thumb` blurs, an image with an age under 18 whose NudeNet check failed, as they already
+  did for an exposed one. The original was still served, so a file too large for the nudity server got around the
+  block. Images a prefilter dropped and scans already saved are covered.
+  
+### Fixed
+
+- A save of a scan still being written when the scan is deleted or purged no longer brings it back, and an older save no
+  longer replaces a newer one. The save is dropped (`ScanStore.save` returns `None`), and `save_snapshot` raises
+  `SupersededError`, so the scanner knows that its rows are not on disk.
+
 ## [0.29.1] - 2026-12-27
 
 ### Security
