@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -2365,7 +2367,7 @@ def test_a_real_scan_dying_in_a_late_phase_leaves_nothing(
     from argus_curator.store import ScanStore
 
     saved: list[str] = []
-    real_save = ScanStore.save
+    real_save = ScanStore.save_snapshot
 
     def spy(self: ScanStore, summary: object) -> Path:
         saved.append(summary.scan_id)
@@ -2374,7 +2376,7 @@ def test_a_real_scan_dying_in_a_late_phase_leaves_nothing(
     def die(*_args: object) -> None:
         raise RuntimeError("late failure")
 
-    monkeypatch.setattr(ScanStore, "save", spy)
+    monkeypatch.setattr(ScanStore, "save_snapshot", spy)
     monkeypatch.setattr(app_mod.scanner, "_mark_duplicates", die)
     client, _exports = contained
     resp = client.post("/scan/folder/stream", json={"folder": "", "faces": {"enabled": False}})
@@ -2569,30 +2571,114 @@ def test_deleting_a_scan_waits_for_a_row_delete_in_flight(tmp_path: Path, monkey
     assert client.get("/scan/scan").status_code == 404
 
 
-def test_store_delete_skips_temp_file_of_in_flight_save(tmp_path: Path) -> None:
-    """``ScanStore.delete`` must not unlink the temp file of a save still writing."""
+def _while_writing(summary, action):  # noqa: ANN001, ANN202
+    """*summary*, running *action* once while a save of it holds its open temp file."""
+    real_dump = summary.model_dump_json
+    pending = [action]
+
+    def dump(*args: object, **kwargs: object) -> str:
+        if pending:
+            pending.pop()()
+        return real_dump(*args, **kwargs)
+
+    object.__setattr__(summary, "model_dump_json", dump)
+    return summary
+
+
+@pytest.mark.parametrize("delete", [lambda store: store.delete("s"), lambda store: store.delete_all()])
+@pytest.mark.parametrize("snapshot", [True, False])
+def test_a_save_in_flight_never_brings_a_deleted_scan_back(tmp_path: Path, delete: Any, snapshot: bool) -> None:
+    from argus_curator.models import ImageResult
     from argus_curator.store import ScanStore
 
     store = ScanStore(tmp_path)
-    summary = _summary("s", "/data", total=1)
-    store.save(summary)
-    real_dump = summary.model_dump_json
-    called = False
+    store.save_snapshot(_summary("s", "/data", total=1))
+    late = _summary("s", "/data", total=2)
+    late.results = [ImageResult(rel_path="a.png", abs_path="/data/a.png", score=1.0, passed=True)]
+    late.embeddings["a.png"] = [1.0, 0.0]
+    _while_writing(late, lambda: delete(store))
 
-    def dump_and_delete(*args: object, **kwargs: object) -> str:
-        nonlocal called
-        if not called:
-            called = True
-            # Runs while save() holds its open temp file and before tmp.replace(path).
-            store.delete("s")
-        return real_dump(*args, **kwargs)
+    if snapshot:
+        # Raised, so the scanner knows the rows it is about to send are not on disk.
+        with pytest.raises(RuntimeError, match="deleted or saved again"):
+            store.save_snapshot(late)
+    else:
+        assert store.save(late) is None
 
-    object.__setattr__(summary, "model_dump_json", dump_and_delete)
-    # On dev without _in_flight_temps tracking, delete() unlinks the temp file
-    # and save()'s tmp.replace(path) raises FileNotFoundError.
-    store.save(summary)
-    assert called
-    assert store.load("s") is not None
+    assert store.load("s") is None and store.held_embeddings("s") == {}
+    assert list(tmp_path.iterdir()) == []  # no temp file or marker either
+    store.save(_summary("s", "/data", total=3))  # a save that starts after the delete lands
+    assert store.load("s").total == 3
+
+
+def test_an_older_save_never_replaces_a_newer_one(tmp_path: Path) -> None:
+    from argus_curator.store import ScanStore
+
+    store = ScanStore(tmp_path)
+
+    def finish() -> None:
+        store.save(_summary("s", "/data", total=3))
+        store.save(_summary("other", "/data", total=1))
+        store.mark_finished("s")
+
+    late = _while_writing(_summary("s", "/data", total=1), finish)
+    with pytest.raises(RuntimeError, match="deleted or saved again"):
+        store.save_snapshot(late)
+
+    assert store.load("s").total == 3
+    assert store.drop_unfinished() == 0  # nor is the finished scan marked running again
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["other.json", "s.json"]
+
+
+def test_a_purge_as_a_scan_starts_leaves_no_unmarked_snapshot(
+    contained: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A purge that found nothing running can delete while a scan just started is writing its first snapshot."""
+    from argus_curator.server import app as app_mod
+
+    client, _exports = contained
+    store = client.app.state.scan_store
+    saving, purged = threading.Event(), threading.Event()
+    real_open, real_delete_all = Path.open, store.delete_all
+    left: list[list[str]] = []
+    streamed: list[Any] = []
+
+    def fake_scan_folder(folder, profile, cfg, faces_cfg, *, scan_id, save, **_):  # noqa: ANN001, ANN003, ANN202
+        for _attempt in range(2):
+            with contextlib.suppress(RuntimeError):  # refused: the scanner logs it and saves again
+                save(_summary(scan_id, str(folder), total=2))
+            left.append(sorted(p.suffix for p in store.cache_dir.iterdir()))
+        return _summary(scan_id, str(folder), total=3)
+
+    def open_after_the_purge(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self.name.endswith(".json.tmp"):
+            saving.set()
+            assert purged.wait(10)
+        return real_open(self, *args, **kwargs)
+
+    def stream() -> None:
+        streamed.append(client.post("/scan/folder/stream", json={"folder": "", "faces": {"enabled": False}}))
+
+    worker = threading.Thread(target=stream)
+
+    def delete_all() -> int:
+        worker.start()
+        assert saving.wait(10)
+        try:
+            return real_delete_all()
+        finally:
+            purged.set()
+
+    monkeypatch.setattr(app_mod.scanner, "scan_folder", fake_scan_folder)
+    monkeypatch.setattr(Path, "open", open_after_the_purge)
+    monkeypatch.setattr(store, "delete_all", delete_all)
+    assert client.post("/scans/purge").status_code == 200
+    worker.join(10)
+    assert not worker.is_alive()
+
+    assert left == [[], [".json", ".running"]]  # the purged one stays gone, and the next is marked
+    assert _parse_sse(streamed[0].text)[-1][0] == "complete"
+    assert [row["total"] for row in client.get("/scans").json()["scans"]] == [3]
 
 
 def _store_with_a_killed_scan(cache: Path, scan_id: str = "killed") -> None:
