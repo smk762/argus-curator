@@ -202,8 +202,15 @@ def test_a_failed_first_save_is_tried_again_at_the_next_chunk(tmp_path: Path) ->
     assert known[:2] == [False, True]
 
 
-def _scan_exposed_minors(monkeypatch: pytest.MonkeyPatch, save, chunk, first: str) -> ScanSummary:  # noqa: ANN001
-    """Scan frames that all read as under-18 exposed; *first* says whether every age or every score lands first."""
+def _scan_exposed_minors(
+    monkeypatch: pytest.MonkeyPatch,
+    save,
+    chunk,
+    first: str,
+    *,
+    failed: bool = False,  # noqa: ANN001
+) -> ScanSummary:
+    """Scan frames that all read as under-18 exposed (*failed*: whose nudity check fails); *first* says whether every age or every score lands first."""
     import threading
 
     from argus_cortex.moderation import NsfwDetection, NsfwResult
@@ -226,13 +233,14 @@ def _scan_exposed_minors(monkeypatch: pytest.MonkeyPatch, save, chunk, first: st
     def fake_nsfw(results, items, cfg, progress=None, on_done=None):  # noqa: ANN001, ANN202
         assert first == "scores" or first_done.wait(10)
         for i, r in enumerate(results):
-            r.nsfw = NsfwResult(
-                exposed_score=0.9,
-                labels={"FEMALE_BREAST_EXPOSED": 0.9},
-                detections=[NsfwDetection(label="FEMALE_BREAST_EXPOSED", score=0.9, bbox=[1, 1, 5, 5])],
-            )
-            r.erax = EraxResult(labels={"nipple": 0.9})
-            r.erax_filled = True
+            if not failed:
+                r.nsfw = NsfwResult(
+                    exposed_score=0.9,
+                    labels={"FEMALE_BREAST_EXPOSED": 0.9},
+                    detections=[NsfwDetection(label="FEMALE_BREAST_EXPOSED", score=0.9, bbox=[1, 1, 5, 5])],
+                )
+                r.erax = EraxResult(labels={"nipple": 0.9})
+                r.erax_filled = True
             on_done(r, i + 1, len(results))
         first_done.set()
         return True
@@ -254,14 +262,16 @@ def _scan_exposed_minors(monkeypatch: pytest.MonkeyPatch, save, chunk, first: st
 
 def _exposed(rows: list[dict]) -> set[str]:
     from argus_curator.models import ImageResult
-    from argus_curator.selection import minor_exposed
+    from argus_curator.selection import minor_exposed, minor_unchecked
 
-    return {r["rel_path"] for r in rows if minor_exposed(ImageResult.model_validate(r), "frame")}
+    seen = [ImageResult.model_validate(r) for r in rows]
+    return {r.rel_path for r in seen if minor_exposed(r, "frame") or minor_unchecked(r)}
 
 
+@pytest.mark.parametrize("failed", [False, True])
 @pytest.mark.parametrize("first", ["ages", "scores"])
 def test_an_under_18_exposure_is_saved_before_its_chunk_goes_out(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str, failed: bool
 ) -> None:
     """/image and /thumb block from the saved scan, so a client never hears of an exposure they still serve."""
     store = ScanStore(tmp_path / "cache")
@@ -275,7 +285,7 @@ def test_an_under_18_exposure_is_saved_before_its_chunk_goes_out(
         early.update(exposed - on_disk)  # not asserted here: the scan logs what a sink raises and goes on
         named.update(exposed)
 
-    summary = _scan_exposed_minors(monkeypatch, store.save, on_chunk, first)
+    summary = _scan_exposed_minors(monkeypatch, store.save, on_chunk, first, failed=failed)
     assert named == {r.rel_path for r in summary.results}
     assert early == set()
 

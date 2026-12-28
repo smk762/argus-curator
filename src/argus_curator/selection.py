@@ -273,6 +273,11 @@ def minor_unchecked(result: ImageResult) -> bool:
     return result.nudenet_failed and any(_young_mivolo(age) for age in _ages(result))
 
 
+def minor_withheld(result: ImageResult, mode: MinorExposedMode | None = None) -> bool:
+    """True when the server must not show the frame: :func:`minor_exposed`, or :func:`minor_unchecked`."""
+    return minor_exposed(result, mode) or minor_unchecked(result)
+
+
 def minor_exposed(result: ImageResult, mode: MinorExposedMode | None = None) -> bool:
     """True when a MiVOLO age under 18 shares the frame with an exposed reading.
 

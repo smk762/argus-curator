@@ -777,6 +777,77 @@ def test_thumb_of_an_under_18_exposed_frame_is_blurred_by_the_server(tmp_path: P
     assert spread({"path": "./minor.png"}) < sharp / 4
 
 
+@pytest.mark.parametrize("prefiltered", [False, True])
+def test_image_and_thumb_withhold_an_under_18_frame_whose_nudity_check_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefiltered: bool
+) -> None:
+    """Padding a file past the nudity server's size limit must not get an under-18 frame served."""
+    import io
+    import random
+
+    from PIL import Image, ImageStat
+
+    from argus_curator import faces as faces_mod
+    from argus_curator import nsfw as nsfw_mod
+    from argus_curator.models import PersonDetection
+
+    limit = 2 * 1024 * 1024
+    ages = {"young.png": 9.0, "young-padded.png": 9.0, "adult-padded.png": 30.0}
+    root = tmp_path / "mount"
+    root.mkdir()
+    noise = Image.frombytes("L", (600, 600), random.Random(0).randbytes(600 * 600)).resize((1200, 1200), 0)
+    buf = io.BytesIO()
+    noise.convert("RGB").save(buf, format="PNG")
+    assert buf.tell() < limit
+    for name in ages:
+        (root / name).write_bytes(buf.getvalue() + (b"\0" * limit if "padded" in name else b""))
+
+    class _SizeLimited:
+        url = "http://nudenet:8080/infer"
+
+        def check(self, data: bytes, filename: str = "image") -> object:
+            if len(data) > limit:
+                raise RuntimeError("413 Payload Too Large")
+            return nsfw_mod.to_result([])
+
+    def fake_faces(results, items, cfg, progress=None, on_done=None):  # noqa: ANN001, ANN202
+        for i, r in enumerate(results):
+            r.people = [PersonDetection(bbox=[0, 0, 9, 9], det_score=0.9, age_years=ages[r.rel_path])]
+            on_done(r, i + 1, len(results))
+        return faces_mod.DetectedFaces([], [], [])
+
+    monkeypatch.setenv(nsfw_mod.URL_ENV, "http://nudenet:8080")
+    monkeypatch.setattr(nsfw_mod, "client", lambda: _SizeLimited())
+    monkeypatch.setattr(faces_mod, "detect_faces", fake_faces)
+    client = TestClient(
+        create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(root)),
+    )
+    body = {
+        "folder": "",
+        "config": {"blur_threshold": 0.0, "cluster_distance": -1},
+        "faces": {"enabled": True},
+        # Drops every frame here (none has a face), after the nudity check.
+        "prefilter": {"drop_no_face": prefiltered},
+    }
+    scan = client.post("/scan/folder", json=body)
+    assert scan.status_code == 200, scan.text
+    rows = {r["rel_path"]: r for r in scan.json()["results"]}
+    assert {r["passed"] for r in rows.values()} == {not prefiltered}
+    assert {name for name, r in rows.items() if r["nsfw"] is None} == {"young-padded.png", "adult-padded.png"}
+
+    assert {name: client.get("/image", params={"path": name}).status_code for name in ages} == {
+        "young.png": 200,
+        "young-padded.png": 403,
+        "adult-padded.png": 200,
+    }
+
+    def spread(name: str) -> float:
+        resp = client.get("/thumb", params={"path": name})
+        return ImageStat.Stat(Image.open(io.BytesIO(resp.content)).convert("L")).stddev[0]
+
+    assert spread("young-padded.png") < spread("young.png") / 4
+
+
 def _png_bytes() -> bytes:
     import io
 
