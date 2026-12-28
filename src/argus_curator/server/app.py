@@ -108,6 +108,7 @@ from argus_curator.selection import (
     SplitError,
     minor_exposed,
     minor_exposed_mode,
+    minor_withheld,
     plan_selection,
     scan_references,
     selection_problem,
@@ -306,7 +307,7 @@ def _is_within(root: Path, candidate: Path) -> bool:
 
 
 class _MinorBlockList:
-    """Resolved paths of every file any cached scan reads as under-18 exposed.
+    """Resolved paths of every under-18 file any cached scan reads as exposed or could not check.
 
     ``/image`` and ``/thumb`` decide from the *resolved* target, never the raw
     query string, so ``./x.jpg``, ``sub/../x.jpg``, a symlink, or omitting
@@ -332,7 +333,7 @@ class _MinorBlockList:
     def _scan_paths(self, summary: ScanSummary) -> frozenset[Path]:
         blocked: set[Path] = set()
         for r in summary.results:
-            if not minor_exposed(r, self._rule):
+            if not minor_withheld(r, self._rule):
                 continue
             for raw in (r.abs_path, str(Path(summary.folder) / r.rel_path)):
                 try:
@@ -1596,8 +1597,8 @@ def create_app(
         # A row's face boxes are of the frame the scan saw, so a viewer's thumbnail has to be that frame too.
         canonical = target.relative_to(root.resolve()).as_posix() if root is not None else path
         box = next((r.crop for r in summary.results if r.rel_path == canonical), None) if summary else None
-        # An under-18 exposed frame is blurred here, not only by the viewer, so the
-        # bytes /thumb sends are never the unblurred frame.
+        # An under-18 frame, exposed or with a failed nudity check, is blurred here, not
+        # only by the viewer, so the bytes /thumb sends are never the unblurred frame.
         blur = await asyncio.to_thread(minor_block.blocked, target)
 
         def _render() -> bytes:
@@ -1625,8 +1626,9 @@ def create_app(
     ) -> FileResponse:
         """Serve the original file. Same containment rules as ``/thumb``.
 
-        An under-18 image with an exposed score is not served. The grid keeps a
-        blurred thumbnail, and the file itself is only removed by delete.
+        An under-18 image with an exposed score, or whose nudity check failed, is
+        not served. The grid keeps a blurred thumbnail, and the file itself is
+        only removed by delete.
         """
         target = _image_file(path, scan_id)
         # Decided from the resolved file against every cached scan, so neither

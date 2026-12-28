@@ -57,9 +57,11 @@ refuses to serve the original file (`GET /image`), and lets `POST
 When the scan ran NudeNet but its check of that image failed (the server was
 down, or refused the file: argus-retina 0.5 refuses one over 32 MiB), there is no
 reading to go by, so an under-18 image is excluded as `minor-unchecked`, even if
-EraX scored it. `GET /image` still serves it, and deleting it needs
-`--allow-delete`. A scan that did not run NudeNet has no failed checks, and this
-rule excludes nothing in it.
+EraX scored it. The server treats it like an exposed one: `GET /image` refuses the
+original file and `/thumb` blurs it, also when a prefilter dropped the image. To
+clear it, scan again with a check that succeeds and delete the old scan: every
+saved scan counts. Deleting the file still needs `--allow-delete`. A scan that did
+not run NudeNet has no failed checks, and this rule excludes nothing in it.
 
 Ages come from every face (MiVOLO, with or without the body) and from people
 found with no face (body-only MiVOLO). A FairFace age bracket does not count.
