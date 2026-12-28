@@ -11,9 +11,10 @@ from pathlib import Path
 
 import pytest
 
+from argus_curator import export as export_mod
 from argus_curator import scan_folder
 from argus_curator.export import export_selection
-from argus_curator.export_io import plan_dest_paths, transfer_one, write_text_atomically
+from argus_curator.export_io import MoveConflict, plan_dest_paths, refuse_replacing, transfer_one, write_text_atomically
 from argus_curator.models import MANIFEST_VERSION, ExportRequest, ExportResult, ImageResult
 from argus_curator.selection import decide_selection
 
@@ -269,6 +270,58 @@ def test_moving_a_link_back_onto_its_own_target_keeps_the_data(tmp_path: Path) -
         transfer_one(b / "x.png", a / "x.png", "move")
     assert not (a / "x.png").is_symlink() and (a / "x.png").read_bytes() == b"png"
     assert (b / "x.png").is_symlink()
+
+
+def test_a_missing_source_is_a_move_conflict_not_file_not_found(tmp_path: Path) -> None:
+    """A source already gone must raise MoveConflict, not FileNotFoundError from filecmp.
+
+    Callers that report only MoveConflict (a move export) would otherwise miss the
+    conflict, and the file at dst may be the only copy.
+    """
+    src, dst = tmp_path / "gone.png", tmp_path / "out" / "x.png"
+    dst.parent.mkdir()
+    dst.write_bytes(b"only copy")
+    with pytest.raises(MoveConflict) as caught:
+        refuse_replacing(src, dst)
+    assert caught.value.kept == dst
+    assert dst.read_bytes() == b"only copy"
+
+
+def test_a_source_that_vanishes_before_the_move_is_reported_as_a_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """export_selection records a conflict when the source disappears after its exists guard."""
+    src = tmp_path / "src" / "photo.png"
+    src.parent.mkdir()
+    src.write_bytes(b"source")
+    dest = tmp_path / "out"
+    dest.mkdir()
+    (dest / "photo.png").write_bytes(b"only copy")
+    image = ImageResult(rel_path="photo.png", abs_path=str(src), score=1.0, passed=True, width=8, height=8)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    summary = scan_folder(empty).model_copy(update={"results": [image]})
+    real = export_mod._refuse_split_move
+
+    def vanish_then_refuse(src: Path, dst: Path, rel_path: str, carry: bool, consent: object) -> None:
+        src.unlink()
+        real(src, dst, rel_path, carry, consent)
+
+    monkeypatch.setattr(export_mod, "_refuse_split_move", vanish_then_refuse)
+    result = export_selection(
+        summary,
+        ExportRequest(
+            scan_id=summary.scan_id,
+            dest=str(dest),
+            mode="move",
+            min_score=0.0,
+            selection=["photo.png"],
+            preserve_structure=False,
+        ),
+    )
+    assert [(c.source, c.kept) for c in result.conflicts] == [("photo.png", "photo.png")]
+    assert (dest / "photo.png").read_bytes() == b"only copy"
+    assert result.copied == 0 and not src.exists()
 
 
 @pytest.mark.parametrize("linked", [False, True])
