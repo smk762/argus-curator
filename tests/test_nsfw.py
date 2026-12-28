@@ -480,11 +480,24 @@ def test_an_erax_reading_does_not_stand_in_for_a_failed_check_on_an_under_18_fra
     assert why["young.jpg"] == "minor-unchecked"
 
 
-def test_only_a_failed_check_makes_an_under_18_frame_unchecked() -> None:
-    # NudeNet never ran: nothing failed, and a set of children's portraits stays usable.
-    [off] = _summary([_aged("young.jpg", 15.0)], nsfw_ran=False).results
-    selected, _ = decide_selection([off], ExportRequest(dest="/o", min_score=0.0), 0.0)
-    assert off.nudenet_failed is False and [r.rel_path for r in selected] == ["young.jpg"]
+def test_only_a_failed_check_makes_an_under_18_frame_unchecked(tmp_path: Path) -> None:
+    from argus_curator.export import export_selection
+
+    # NudeNet never ran: an under-18 frame fails closed, while an adult frame stays usable.
+    young, adult = _aged("young.jpg", 15.0), _aged("adult.jpg", 30.0)
+    for row in (young, adult):
+        src = tmp_path / "src" / row.rel_path
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_bytes(_png(10))
+        row.abs_path = str(src)
+    summary = _summary([young, adult], nsfw_ran=False)
+    [off, kept_adult] = summary.results
+    selected, why = decide_selection(summary.results, ExportRequest(dest="/o", min_score=0.0), 0.0)
+    assert off.nudenet_failed is True and kept_adult.nudenet_failed is False
+    assert [r.rel_path for r in selected] == ["adult.jpg"]
+    assert why["young.jpg"] == "minor-unchecked"
+    exported = export_selection(summary, ExportRequest(dest=str(tmp_path / "out"), min_score=0.0))
+    assert exported.selected_rel_paths == ["adult.jpg"]
     # A rejected frame is never sent, so its missing reading is no failure.
     [rejected] = _summary([_aged("young.jpg", 15.0, passed=False)], nsfw_ran=True).results
     assert rejected.nudenet_failed is False
