@@ -45,14 +45,17 @@ from argus_curator.consent import ConsentRefused, read_record
 from argus_curator.export_io import (
     REPORT_NAME,
     RUN_STATS_NAME,
+    MoveConflict,
     ProgressFn,
     plan_dest_paths,
+    refuse_replacing_text,
     text_cell,
     transfer_one,
     write_text_atomically,
 )
 from argus_curator.models import (
     ClipResult,
+    ExportConflict,
     ExportRequest,
     ExportResult,
     ScanSummary,
@@ -378,6 +381,7 @@ def export_speech(
         progress({"phase": "transferring", "done": 0, "total": total})
 
     copied = skipped = 0
+    conflicts: list[ExportConflict] = []
     transferred: list[ClipResult] = []
     for i, c in enumerate(selected):
         src = Path(c.abs_path)
@@ -396,16 +400,22 @@ def export_speech(
                 # would overwrite, then remove, the source's own transcript sidecar.
                 if _is_source(dst, src) or _is_source(txt, src.with_suffix(".txt")):
                     raise shutil.SameFileError(f"{dst} is the source file")
+                text = (c.transcript or "") + "\n"
+                if req.mode == "move":
+                    # x.flac beside an earlier move's x.wav: that x.txt is the other clip's only transcript.
+                    refuse_replacing_text(text, txt)
                 if os.path.lexists(txt):
                     aside = txt.with_name(f".{txt.name}.{secrets.token_hex(8)}.bak")
                     os.replace(txt, aside)
                     kept_txt = aside
                 # The transcript first: a clip never lands (or leaves its source) without one.
-                write_text_atomically(txt, (c.transcript or "") + "\n")
+                write_text_atomically(txt, text)
                 wrote_txt = True
                 transfer_one(src, dst, req.mode)
             except Exception as exc:
                 logger.warning("export_transfer_failed", rel_path=c.rel_path, error=str(exc))
+                if isinstance(exc, MoveConflict):
+                    conflicts.append(exc.report(c.rel_path, dest_root))
                 if kept_txt is not None:
                     try:
                         os.replace(kept_txt, txt)
@@ -434,7 +444,9 @@ def export_speech(
     exported_abs = {rel: str(dest_abs_root / dest) for rel, dest in exported.items()}
 
     manifest_path: Path | None = None
-    if req.write_manifest:
+    # A move refused in full changed nothing, so what an earlier export wrote there still stands.
+    refused = bool(conflicts) and not transferred
+    if req.write_manifest and not refused:
         rows = []
         for c in transferred:
             rel_dest = exported[c.rel_path]
@@ -483,7 +495,7 @@ def export_speech(
         )
 
     run_stats_path: Path | None = None
-    if req.run_stats is not None and (transferred or req.write_manifest):
+    if req.run_stats is not None and not refused and (transferred or req.write_manifest):
         target = dest_root / RUN_STATS_NAME
         try:
             write_text_atomically(target, json.dumps(req.run_stats, indent=2, ensure_ascii=False) + "\n")
@@ -499,6 +511,7 @@ def export_speech(
         manifest_path=str(manifest_path) if manifest_path else None,
         copied=copied,
         skipped=skipped,
+        conflicts=conflicts,
         dest=str(dest_abs_root) if dest_root.exists() else str(dest_root),
         mode=req.mode,
         selected_rel_paths=sorted(c.rel_path for c in selected),

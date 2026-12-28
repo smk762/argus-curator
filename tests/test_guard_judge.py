@@ -97,6 +97,16 @@ def test_only_a_missing_verdict_goes_to_the_judge(message: str, expected: bool) 
         ("http://8.8.8.8:11434", False),
         ("http://1.2.3:11434", False),  # inet_aton -> 1.2.0.3, a public address
         ("http://:11434", False),
+        ("http://0.0.0.0:11434", True),
+        ("http://[::1]:11434", True),
+        ("http://[fd00::1]:11434", True),
+        ("http://[::ffff:8.8.8.8]:11434", False),  # IPv4-mapped public address
+        ("http://224.0.0.1:11434", False),  # multicast: not public, but not self-hosted either
+        ("http://[64:ff9b::a00:1]:11434", False),  # NAT64-wrapped 10.0.0.1
+        ("http://evil.lan.com:11434", False),
+        ("http://evil%2ecom:11434", False),  # urllib decodes it to evil.com
+        ("http://evil\u3002com:11434", False),  # IDNA maps the ideographic full stop to a dot
+        ("http://8%2e8%2e8%2e8:11434", False),
     ],
 )
 def test_the_judge_must_be_self_hosted(url: str, expected: bool) -> None:

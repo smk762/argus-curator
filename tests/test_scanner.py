@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 from pathlib import Path
 
 import numpy as np
@@ -199,6 +200,107 @@ def test_a_failed_first_save_is_tried_again_at_the_next_chunk(tmp_path: Path) ->
     )
 
     assert known[:2] == [False, True]
+
+
+def _scan_exposed_minors(monkeypatch: pytest.MonkeyPatch, save, chunk, first: str) -> ScanSummary:  # noqa: ANN001
+    """Scan frames that all read as under-18 exposed; *first* says whether every age or every score lands first."""
+    import threading
+
+    from argus_cortex.moderation import NsfwDetection, NsfwResult
+
+    from argus_curator import faces as faces_mod
+    from argus_curator import nsfw as nsfw_mod
+    from argus_curator.models import EraxResult, FaceAttributes, FaceDetection, NsfwConfig
+
+    first_done = threading.Event()
+
+    def fake_faces(results, items, cfg, progress=None, on_done=None):  # noqa: ANN001, ANN202
+        assert first == "ages" or first_done.wait(10)
+        for i, r in enumerate(results):
+            young = FaceAttributes(age_years=9.0, age_source="mivolo")
+            r.faces = [FaceDetection(bbox=[0, 0, 9, 9], det_score=0.9, primary=True, attributes=young)]
+            on_done(r, i + 1, len(results))
+        first_done.set()
+        return faces_mod.DetectedFaces([], [], [])
+
+    def fake_nsfw(results, items, cfg, progress=None, on_done=None):  # noqa: ANN001, ANN202
+        assert first == "scores" or first_done.wait(10)
+        for i, r in enumerate(results):
+            r.nsfw = NsfwResult(
+                exposed_score=0.9,
+                labels={"FEMALE_BREAST_EXPOSED": 0.9},
+                detections=[NsfwDetection(label="FEMALE_BREAST_EXPOSED", score=0.9, bbox=[1, 1, 5, 5])],
+            )
+            r.erax = EraxResult(labels={"nipple": 0.9})
+            r.erax_filled = True
+            on_done(r, i + 1, len(results))
+        first_done.set()
+        return True
+
+    monkeypatch.setattr(faces_mod, "detect_faces", fake_faces)
+    monkeypatch.setattr(nsfw_mod, "check_images", fake_nsfw)
+    monkeypatch.setattr(nsfw_mod, "resolve_enabled", lambda cfg: True)
+    return scan_items(
+        _noise_items(CHUNK_SIZE * 2 + 1),
+        TargetProfile(),
+        ScanConfig(cluster_distance=-1),
+        FaceConfig(enabled=True),
+        nsfw_cfg=NsfwConfig(),
+        scan_id="s",
+        save=save,
+        chunk=chunk,
+    )
+
+
+def _exposed(rows: list[dict]) -> set[str]:
+    from argus_curator.models import ImageResult
+    from argus_curator.selection import minor_exposed
+
+    return {r["rel_path"] for r in rows if minor_exposed(ImageResult.model_validate(r), "frame")}
+
+
+@pytest.mark.parametrize("first", ["ages", "scores"])
+def test_an_under_18_exposure_is_saved_before_its_chunk_goes_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """/image and /thumb block from the saved scan, so a client never hears of an exposure they still serve."""
+    store = ScanStore(tmp_path / "cache")
+    named: set[str] = set()
+    early: set[str] = set()
+
+    def on_chunk(payload: dict) -> None:
+        exposed = _exposed(payload["results"])
+        saved = store.load("s")
+        on_disk = _exposed([r.model_dump(mode="json") for r in saved.results]) if saved is not None else set()
+        early.update(exposed - on_disk)  # not asserted here: the scan logs what a sink raises and goes on
+        named.update(exposed)
+
+    summary = _scan_exposed_minors(monkeypatch, store.save, on_chunk, first)
+    assert named == {r.rel_path for r in summary.results}
+    assert early == set()
+
+
+@pytest.mark.parametrize("first", ["ages", "scores"])
+def test_an_under_18_exposure_that_could_not_be_saved_stays_back(monkeypatch: pytest.MonkeyPatch, first: str) -> None:
+    """A client ends up with no score, which it keeps blurred, even over one it had before the age was read."""
+
+    def broken(summary: ScanSummary) -> None:
+        raise OSError("cache full")
+
+    client: dict[str, dict] = {}  # as a viewer keeps them: the last row sent for a file
+    named: set[str] = set()
+
+    def on_chunk(payload: dict) -> None:
+        named.update(_exposed(payload["results"]))
+        client.update({r["rel_path"]: r for r in payload["results"]})
+
+    summary = _scan_exposed_minors(monkeypatch, broken, on_chunk, first)
+    assert named == set()
+    assert set(client) == {r.rel_path for r in summary.results}
+    assert all(r["nsfw"] is None and r["faces"] == [] and r["passed"] for r in client.values())
+    # Nor does any other part of the row say why.
+    assert not any(word in json.dumps(list(client.values())) for word in ("EXPOSED", "nipple", "explicit"))
+    assert len(_exposed([r.model_dump(mode="json") for r in summary.results])) == len(summary.results)
 
 
 def test_faces_and_nsfw_run_side_by_side_and_chunks_say_what_is_still_ahead(

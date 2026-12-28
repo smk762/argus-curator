@@ -1011,6 +1011,25 @@
       "title": "EraxResult",
       "type": "object"
     },
+    "ExportConflict": {
+      "description": "A file a move left in the source, because a different one already has its name at the destination.",
+      "properties": {
+        "kept": {
+          "title": "Kept",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "kept"
+      ],
+      "title": "ExportConflict",
+      "type": "object"
+    },
     "ExportRequest": {
       "properties": {
         "caption_url": {
@@ -1683,6 +1702,13 @@
           "title": "Captioned",
           "type": "boolean"
         },
+        "conflicts": {
+          "items": {
+            "$ref": "#/$defs/ExportConflict"
+          },
+          "title": "Conflicts",
+          "type": "array"
+        },
         "copied": {
           "title": "Copied",
           "type": "integer"
@@ -1801,6 +1827,7 @@
         "skipped",
         "dest",
         "mode",
+        "conflicts",
         "selected_rel_paths",
         "exported_paths",
         "exported_abs_paths",

@@ -7,10 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-27
+
+### Security
+
+- An image with an age under 18 whose NudeNet check failed is never kept or exported (`minor-unchecked`). Without a
+  nudity filter on the request it was kept, because the under-18 rule had no reading to judge. Scans already saved are
+  covered. `nudenet_failed` is now true for every failed check, not only those EraX filled.
+- A streamed scan saves an under-18 exposure before the chunk that names it goes out, so `/image` and `/thumb` already
+  block the frame when a client hears of it. If the save fails, the row goes out without any check's
+  reading until the final result.
+
+### Fixed
+
+- A move export no longer replaces a different file already at the destination, which could be the only copy of an
+  image moved there earlier, nor puts an image beside another image's caption, XMP or JSON with the same stem (which
+  lens captioning or `write_xmp` could then overwrite). The image or speech clip stays in the source and is skipped;
+  `ExportResult.conflicts` and the CLI name both files. A move refused in full leaves the manifest already at the
+  destination alone.
+- `scan --copy-to`, `--move-to` and `--symlink-to` say how many images were skipped.
+- Garment detection keeps the long edge of a very thin image at the model's cap, instead of shrinking it with the
+  rounded short edge.
+
+## [0.29.0] - 2026-12-26
+
+**Upgrading, in short:** the `CURATOR_*` variables are now `ARGUS_CURATOR_*`. The old names still work, except in a
+compose override file that sets the source, export or cache path. Every setting is now read from the suite file too, so
+a line there that did nothing before may take effect. A guard judge URL with a non-ASCII name needs its `xn--` form.
+Requires argus-cortex 0.24.
+
+### Security
+
+- The guard judge's self-hosted URL check is argus-cortex's `net.is_self_hosted_host` instead of curator's own copy
+  (#327). The old one accepted a percent-encoded or Unicode name that the HTTP client can turn into a public host, so a
+  mistaken `ARGUS_CURATOR_GUARD_JUDGE_URL` could send the judged image there. Those are refused now, as are a number
+  too large for an address and a name with any character but ASCII letters, digits, `.`, `_` and `-`. Write an
+  internationalised local name in its `xn--` form.
+
 ### Fixed
 
 - A speech clip whose corpus age label is present but not recognised as an adult's (`17 years`, `~16`, `nan`) is now
   rejected as `corpus_under_18` instead of being read as adult. So is a number over 120 (a birth year, `999`).
+- The face-source preset keeps out an image whose sidecar can't be read or is invalid (`face-source:not-consented`),
+  also without a consent record. It used to be taken as not refused.
+- An export into the source folder no longer deletes or replaces a source that is itself a symlink, in symlink mode or
+  when a crop is applied.
+- `scan` refuses SingGuard policy filters when the SingGuard check is off or has no server, as it already did the
+  unsafe and rule filters.
+- The diverse selection breaks a tie by rank, so equal candidates no longer come out in scan order.
 - A crop of an image with a malformed EXIF block rejects that image instead of failing the scan.
 - `blizzard-unpack` opens one parquet shard at a time, so a large dataset no longer runs out of file descriptors.
 - A scan no longer follows a symlink swapped into any parent folder of an image it is about to read.
@@ -41,6 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docker-compose.yaml` sets the new names in the container and reads either from `.env`. **A compose override file
   that sets `CURATOR_SOURCE_PATH`, `CURATOR_EXPORT_PATH` or `CURATOR_CACHE_DIR` must use the new name**, or
   `docker-compose.yaml`'s own value wins.
+- Requires argus-cortex 0.24 (`>=0.24.0,<0.25`; was 0.23).
 - CI calls argus-ci v1.5.0 and runs the tests in four processes (`test-workers: 4`), so a PR waits less for them.
 
 ## [0.28.0] - 2026-12-21
@@ -2003,7 +2048,9 @@ Initial release — the curation stage of the Argus suite
   pagination and export-by-id.
 - Docker image (GHCR) and `docker compose` deployment.
 
-[Unreleased]: https://github.com/smk762/argus-curator/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-curator/compare/v0.29.1...HEAD
+[0.29.1]: https://github.com/smk762/argus-curator/compare/v0.29.0...v0.29.1
+[0.29.0]: https://github.com/smk762/argus-curator/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/smk762/argus-curator/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/smk762/argus-curator/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/smk762/argus-curator/compare/v0.25.0...v0.26.0

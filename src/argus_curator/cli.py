@@ -12,7 +12,7 @@ from argus_cortex.taxonomy import SPEECH_CATEGORIES, TARGET_CATEGORIES
 if TYPE_CHECKING:
     from pydantic import ValidationError
 
-    from argus_curator.models import ExportRequest, ScanSummary
+    from argus_curator.models import ExportRequest, ExportResult, ScanSummary
 
 try:
     import typer
@@ -1191,7 +1191,9 @@ def scan(
             typer.echo(f"CSV report written -> {csv_out}")
         if result is not None:
             verb = {"copy": "Copied", "move": "Moved", "symlink": "Symlinked"}[mode]
-            typer.echo(f"\n{verb} {result.copied} images -> {result.dest}")
+            skipped = f", {result.skipped} skipped" if result.skipped else ""
+            typer.echo(f"\n{verb} {result.copied} images{skipped} -> {result.dest}")
+            _echo_conflicts(result)
             if result.manifest_path:
                 typer.echo(f"Manifest -> {result.manifest_path}")
             if xmp:
@@ -1203,6 +1205,19 @@ def scan(
                 typer.echo(f"Run stats -> {result.run_stats_path}")
 
     typer.echo(f"\nDone. scan_id={summary.scan_id}")
+
+
+def _echo_conflicts(result: ExportResult) -> None:
+    """Name the files a move left behind rather than replace a different one at the destination."""
+    if not result.conflicts:
+        return
+    typer.echo(
+        f"Warning: {len(result.conflicts)} file(s) were not moved: a different file already has the name in "
+        f"{result.dest}. Both were kept.",
+        err=True,
+    )
+    for conflict in result.conflicts:
+        typer.echo(f"  {conflict.source} stayed in the source; kept {conflict.kept}", err=True)
 
 
 def _read_run_stats(run_stats: Path | None) -> dict | None:
@@ -1404,6 +1419,7 @@ def _export_speech(summary: ScanSummary, req: ExportRequest) -> None:
     skipped = f", {result.skipped} skipped" if result.skipped else ""
     typer.echo("")
     typer.echo(f"{verb} {result.copied} clips with their transcripts{part}{skipped} -> {result.dest}")
+    _echo_conflicts(result)
     if result.manifest_path:
         typer.echo(f"Speech manifest -> {result.manifest_path}")
     if result.run_stats_path:

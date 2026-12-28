@@ -149,8 +149,10 @@ def _frame_rule(r: ImageResult) -> bool:
     if r.nsfw is None:
         return False
     reading = max([r.nsfw.exposed_score, *(score for label, score in r.nsfw.labels.items() if label in EXPOSED)])
-    if reading < REPORTED:
-        return False
+    return reading >= REPORTED and _young_frame(r)
+
+
+def _young_frame(r: ImageResult) -> bool:
     return (
         any(_young(face.attributes) for face in r.faces)
         or _young(r.primary_face_attributes)
@@ -268,11 +270,13 @@ def _configured(mode: str | None):
 
 
 def _hard_reason(r: ImageResult, mode: str | None) -> str | None:
-    """Why no request may keep *r*, restated: the under-18 rule first, then any reject by its own reason."""
+    """Why no request may keep *r*, restated: an under-18 exposure, any reject by its own reason, a failed check."""
     if minor_exposed(r, (mode or "frame").strip().lower()):
         return "minor-exposed"
     if not r.passed:
         return r.reject_reason or "rejected"
+    if r.nudenet_failed and _young_frame(r):
+        return "minor-unchecked"
     return None
 
 

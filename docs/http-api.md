@@ -214,6 +214,13 @@ feature's page ([Face attributes](face-attributes.md), [Scene tags](scene-tags.m
 
 ## Ranking, max_keep and splits
 
+A `move` never replaces a different file at the destination, nor puts an image
+beside another image's sidecar: the image or clip stays in the source, and `ExportResult.conflicts` lists it as
+`{"source": "a/IMG_1.jpg", "kept": "IMG_1.jpg"}` (`source` relative to the
+scanned folder, `kept` relative to `dest`). A client should show these. If every
+file is refused, the manifest already at `dest` is left alone and
+`manifest_path` is null.
+
 `POST /scan/{id}/select` and `POST /export` run the same selection
 (`selection.plan_selection`): the filters, then the cap, then the ranking,
 then the split. A select and an export with the same fields keep the same

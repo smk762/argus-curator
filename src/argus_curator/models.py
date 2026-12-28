@@ -1128,9 +1128,11 @@ class ImageResult(BaseModel):
     erax: EraxResult | None = None
     # True when ``nsfw`` was filled from EraX because NudeNet did not score it.
     erax_filled: bool = False
-    # True when NudeNet's check failed and ``nsfw`` holds EraX's hits alone.
-    # EraX has no buttocks class, so the NudeNet filters still exclude the
-    # image as unchecked unless those hits reach a threshold.
+    # True when NudeNet's check failed: ``nsfw`` is None, or holds EraX's hits
+    # alone. EraX has no buttocks class, so the NudeNet filters still exclude the
+    # image as unchecked unless those hits reach a threshold, and the under-18
+    # rule excludes it whatever they say (selection.hard_exclusion). A row with
+    # ``nsfw`` None gets this from the ScanSummary, not in the streamed chunks.
     nudenet_failed: bool = False
     # SingGuard policy verdict (None = not checked, or the check failed).
     guard: GuardResult | None = None
@@ -1630,6 +1632,16 @@ class ScanSummary(BaseModel):
                     "legacy_min_short_side": side,
                 }
         return value
+
+    @model_validator(mode="after")
+    def _failed_nudity_checks(self) -> ScanSummary:
+        # Here, not in the check, so a scan stored before the rule used it gets it too.
+        # A rejected frame is not sent, so its missing reading is no failure.
+        if self.nsfw_config.enabled:
+            for row in self.results:
+                if row.passed and row.nsfw is None:
+                    row.nudenet_failed = True
+        return self
 
 
 # ---------------------------------------------------------------------------
@@ -2239,6 +2251,17 @@ class SpeechManifestRow(BaseModel):
     consent_record_sha256: str | None = None
 
 
+class ExportConflict(BaseModel):
+    """A file a move left in the source, because a different one already has its name at the destination."""
+
+    model_config = RESPONSE_ONLY
+
+    # The image or clip that stayed, with its sidecars, relative to the scanned folder.
+    source: str
+    # What is already there, relative to dest: the image or clip, or a sidecar with its stem.
+    kept: str
+
+
 class ExportResult(BaseModel):
     model_config = RESPONSE_ONLY
 
@@ -2252,6 +2275,10 @@ class ExportResult(BaseModel):
     skipped: int
     dest: str
     mode: ExportMode
+    # Under mode="move": every file left in the source rather than replace a different
+    # one at the destination, or land beside another image's sidecar. Counted in skipped
+    # too. Show these: nothing else says which files stayed or why.
+    conflicts: list[ExportConflict] = Field(default_factory=list)
     # What the selection *chose*, before transfer. A file here can still be
     # missing from exported_paths — its source vanished, or the transfer failed
     # — so this is not a record of what landed. Use exported_paths for that.
