@@ -159,10 +159,10 @@ def refuse_replacing(src: Path, dst: Path) -> None:
     filecmp.clear_cache()  # it answers by path, size and mtime, so an old "same" could cover new bytes
     if dst.is_symlink() or not dst.exists():
         return
-    dst_stat = os.lstat(dst)
-    # src may already be gone. lstat or filecmp.cmp would raise FileNotFoundError,
-    # which callers handling MoveConflict would miss, and dst may be the only copy.
+    # src or dst may already be gone, or comparison I/O may fail. Those errors
+    # mean the bytes cannot be proved identical, and dst may be the only copy.
     try:
+        dst_stat = os.lstat(dst)
         src_stat = os.lstat(src)
         if (
             not stat.S_ISREG(dst_stat.st_mode)
@@ -171,7 +171,7 @@ def refuse_replacing(src: Path, dst: Path) -> None:
             or not filecmp.cmp(src, dst, shallow=False)
         ):
             raise MoveConflict(dst)
-    except FileNotFoundError as exc:
+    except OSError as exc:
         raise MoveConflict(dst) from exc
 
 
