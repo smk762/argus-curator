@@ -152,7 +152,9 @@ def _refuse_split_move(src: Path, dst: Path, rel_path: str, carry: bool, consent
         return  # moved onto itself, which transfer_one answers
     for name in _SIDECAR_NAMES:
         side, target = name(src), name(dst)
-        if target.is_symlink() or not target.is_file():
+        if target.is_symlink():
+            raise MoveConflict(target)
+        if not target.is_file():
             continue
         if not carry or not side.is_file() or os.path.samefile(side, target):
             raise MoveConflict(target)

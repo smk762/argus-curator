@@ -723,3 +723,23 @@ def test_pseudonymised_rejects_non_dict_sidecar_and_scrubs_nested_provenance(tmp
     assert "Real Name" not in scrubbed
     assert "consent:" + "a" * 64 in scrubbed
 
+
+def test_move_mode_refuses_when_destination_sidecar_is_a_symlink(tmp_path: Path) -> None:
+    """A symlink at a destination sidecar path must trigger a MoveConflict in move mode."""
+    img = _image(tmp_path / "src" / "photo.png")
+    Path(img.abs_path).with_suffix(".txt").write_text("new caption")
+    foreign = tmp_path / "foreign.txt"
+    foreign.write_text("other image caption")
+    dest = tmp_path / "out"
+    dest.mkdir()
+    (dest / "photo.txt").symlink_to(foreign)
+
+    result = export_selection(
+        _summary(tmp_path, [img]),
+        ExportRequest(scan_id="s", dest=str(dest), mode="move", min_score=0.0, carry_sidecars=True),
+    )
+    assert result.copied == 0 and result.skipped == 1
+    assert len(result.conflicts) == 1
+    assert result.conflicts[0].source == "photo.png"
+    assert Path(img.abs_path).exists()
+    assert foreign.read_text() == "other image caption"
