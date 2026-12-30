@@ -665,3 +665,25 @@ def test_an_atomic_write_syncs_the_data_before_the_rename_and_the_directory_afte
     write_text_atomically(target, "new")
     assert events == ["file", "rename", "dir"]
     assert target.read_text(encoding="utf-8") == "new"
+
+
+def test_refuse_replacing_text_rejects_a_symlink_at_destination(tmp_path: Path) -> None:
+    from argus_curator.export_io import MoveConflict, refuse_replacing_text
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("precious", encoding="utf-8")
+    dst = tmp_path / "out" / "photo.json"
+    dst.parent.mkdir()
+    dst.symlink_to(outside)
+
+    with pytest.raises(MoveConflict) as exc_info:
+        refuse_replacing_text("precious", dst)
+    assert exc_info.value.kept == dst
+    assert outside.read_text(encoding="utf-8") == "precious"
+
+    # A dangling symlink at dst must also be refused.
+    dangling = tmp_path / "out" / "dangling.json"
+    dangling.symlink_to(tmp_path / "missing.txt")
+    with pytest.raises(MoveConflict) as exc_info:
+        refuse_replacing_text("new", dangling)
+    assert exc_info.value.kept == dangling
