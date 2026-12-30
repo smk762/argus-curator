@@ -1217,24 +1217,28 @@ def create_app(
         await asyncio.to_thread(_require_detector, req)
         scan_id = _claim_scan(folder, req)
         requested = _requested_checks(req)
+
+        def _run_and_release() -> ScanSummary:
+            try:
+                summary = _run_scan(
+                    req,
+                    folder,
+                    scan_id,
+                    progress=lambda payload: _note_progress(scan_id, requested, payload),
+                )
+                store.save(summary)
+                return summary
+            finally:
+                gate.finish(scan_id)
+
         try:
-            summary = await asyncio.to_thread(
-                _run_scan,
-                req,
-                folder,
-                scan_id,
-                progress=lambda payload: _note_progress(scan_id, requested, payload),
-            )
-            store.save(summary)
-            return summary
+            return await asyncio.to_thread(_run_and_release)
         except scanner.ScanCancelled as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except GPU_UNAVAILABLE as exc:
             raise _gpu_unavailable(exc) from exc
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"scan failed: {exc}") from exc
-        finally:
-            gate.finish(scan_id)
 
     @app.post("/scan/folder/stream")
     async def scan_folder_stream(req: ScanRequest) -> StreamingResponse:
