@@ -96,13 +96,26 @@ def _sidecar_users(results: list[ImageResult]) -> Counter[Path]:
     return users
 
 
+def _scrub_provenance(node: object, provenance: Provenance | None) -> None:
+    if isinstance(node, dict):
+        if "provenance" in node:
+            if provenance is None:
+                raise ValueError("its sidecar names a provenance the consent hold does not cover")
+            node["provenance"] = provenance.model_dump(mode="json")
+        for key, val in node.items():
+            if key != "provenance":
+                _scrub_provenance(val, provenance)
+    elif isinstance(node, list):
+        for item in node:
+            _scrub_provenance(item, provenance)
+
+
 def _pseudonymised(side: Path, provenance: Provenance | None) -> str:
     """The ``<stem>.json`` *side* as a consented export writes it, its ``provenance`` swapped for *provenance*."""
     data = json.loads(side.read_text(encoding="utf-8"))
-    if isinstance(data, dict) and "provenance" in data:
-        if provenance is None:
-            raise ValueError("its sidecar names a provenance the consent hold does not cover")
-        data["provenance"] = provenance.model_dump(mode="json")
+    if not isinstance(data, dict):
+        raise ValueError("consented sidecar JSON must be an object")
+    _scrub_provenance(data, provenance)
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
