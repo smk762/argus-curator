@@ -278,6 +278,8 @@ def test_a_refused_hand_off_names_the_token_cause_and_never_the_token(
     _lens(monkeypatch, status)
     if token is not None:
         monkeypatch.setenv("ARGUS_LENS_API_TOKEN", token)
+    else:
+        monkeypatch.delenv("ARGUS_LENS_API_TOKEN", raising=False)
     with capture_logs() as logs:
         assert export._post_manifest_to_lens(_manifest(tmp_path), "https://lens:8100/caption/manifest") is False
     (event,) = [e for e in logs if e["event"] == "caption_handoff_failed"]
