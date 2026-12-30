@@ -3639,7 +3639,6 @@
         "consent_record_sha256": {
           "anyOf": [
             {
-              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             },
             {
@@ -3652,7 +3651,6 @@
         "consent_release_sha256": {
           "anyOf": [
             {
-              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             },
             {
@@ -6024,7 +6022,6 @@
         "consent_record_sha256": {
           "anyOf": [
             {
-              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             },
             {
@@ -6037,7 +6034,6 @@
         "consent_release_sha256": {
           "anyOf": [
             {
-              "pattern": "^[0-9a-f]{64}$",
               "type": "string"
             },
             {

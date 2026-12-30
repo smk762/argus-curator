@@ -2188,8 +2188,8 @@ class ManifestRow(BaseModel):
     # consent record's key (its release's sha256), the sha256 of the record
     # file as read at export, and where this image came from (its <stem>.json
     # sidecar's provenance, else captured under the release). None otherwise.
-    consent_release_sha256: str | None = Field(default=None, pattern=SHA256_PATTERN)
-    consent_record_sha256: str | None = Field(default=None, pattern=SHA256_PATTERN)
+    consent_release_sha256: str | None = None
+    consent_record_sha256: str | None = None
     provenance: Provenance | None = None
     # Manifest 2.7: the primary person's body-pose labels and the scan-level
     # pose cluster (ImageResult.pose_labels / pose_cluster). None = the pose
@@ -2251,8 +2251,8 @@ class SpeechManifestRow(BaseModel):
     corpus: str
     license: str
     provenance: Provenance
-    consent_release_sha256: str | None = Field(default=None, pattern=SHA256_PATTERN)
-    consent_record_sha256: str | None = Field(default=None, pattern=SHA256_PATTERN)
+    consent_release_sha256: str | None = None
+    consent_record_sha256: str | None = None
 
 
 class ExportConflict(BaseModel):
