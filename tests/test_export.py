@@ -665,3 +665,33 @@ def test_an_atomic_write_syncs_the_data_before_the_rename_and_the_directory_afte
     write_text_atomically(target, "new")
     assert events == ["file", "rename", "dir"]
     assert target.read_text(encoding="utf-8") == "new"
+
+def test_move_file_does_not_fall_back_to_copy_on_non_exdev_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """_move_file must re-raise non-EXDEV OSError from os.rename without calling shutil.copy2."""
+    import errno as errno_mod
+
+    from argus_curator.export_io import _move_file
+
+    src = tmp_path / "src.png"
+    src.write_bytes(b"data")
+    dst = tmp_path / "dst.png"
+
+    def fail_eacces(_src: object, _dst: object) -> None:
+        raise OSError(errno_mod.EACCES, "permission denied")
+
+    copied = False
+
+    def spy_copy2(*args: object, **kwargs: object) -> None:
+        nonlocal copied
+        copied = True
+
+    monkeypatch.setattr(os, "rename", fail_eacces)
+    monkeypatch.setattr(shutil, "copy2", spy_copy2)
+
+    with pytest.raises(OSError) as exc_info:
+        _move_file(src, dst)
+    assert exc_info.value.errno == errno_mod.EACCES
+    assert not copied
+    assert src.exists()
