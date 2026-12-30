@@ -666,6 +666,24 @@ def test_an_atomic_write_syncs_the_data_before_the_rename_and_the_directory_afte
     assert events == ["file", "rename", "dir"]
     assert target.read_text(encoding="utf-8") == "new"
 
+
+def test_copy_mode_resolves_source_symlink_pointing_through_dst(tmp_path: Path) -> None:
+    """Copy mode must resolve src before unlinking a symlink at dst, so src -> dst -> X succeeds."""
+    from argus_curator.export_io import transfer_one
+
+    real_file = tmp_path / "real.png"
+    real_file.write_bytes(b"image-bytes")
+    dst = tmp_path / "dst.png"
+    dst.symlink_to(real_file)
+    src = tmp_path / "src.png"
+    src.symlink_to(dst)
+
+    transfer_one(src, dst, "copy")
+    assert not dst.is_symlink()
+    assert dst.read_bytes() == b"image-bytes"
+    assert src.resolve() == dst.resolve()
+
+
 def test_move_file_does_not_fall_back_to_copy_on_non_exdev_oserror(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

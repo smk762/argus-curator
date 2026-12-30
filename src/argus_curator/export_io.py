@@ -261,10 +261,20 @@ def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
             dst.unlink()
         dst.symlink_to(target)
     else:  # copy
-        if dst.is_symlink():
-            # A link left by an earlier symlink export: copying through it would overwrite its target.
-            dst.unlink()
-        shutil.copy2(src, dst)
+        # Resolve a link source before touching dst: a source linking through dst
+        # (src -> dst -> X) would otherwise become dangling once dst is unlinked.
+        if src.is_symlink():
+            target = src.resolve()
+            if target == dst.parent.resolve() / dst.name:
+                raise shutil.SameFileError(f"{src} resolves to {dst}")
+            if dst.is_symlink():
+                dst.unlink()
+            shutil.copy2(target, dst)
+        else:
+            if dst.is_symlink():
+                # A link left by an earlier symlink export: copying through it would overwrite its target.
+                dst.unlink()
+            shutil.copy2(src, dst)
 
 
 def process_umask() -> int:
