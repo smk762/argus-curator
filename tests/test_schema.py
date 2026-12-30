@@ -237,3 +237,29 @@ def test_schema_matches_checks_sibling_constraints_with_combinators() -> None:
     one_of = {"type": "object", "required": ["id"], "oneOf": [{"required": ["a"]}, {"required": ["b"]}]}
     assert _schema_matches({"id": 1, "a": 2}, one_of, defs)
     assert not _schema_matches({"a": 2}, one_of, defs)
+
+
+def test_manifest_row_consent_hashes_enforce_sha256_pattern() -> None:
+    defs = wire_schema()["$defs"]
+    for model in ("ManifestRow", "SpeechManifestRow"):
+        props = defs[model]["properties"]
+        for field in ("consent_release_sha256", "consent_record_sha256"):
+            str_branch = next(b for b in props[field]["anyOf"] if b.get("type") == "string")
+            assert str_branch.get("pattern") == "^[0-9a-f]{64}$"
+
+
+def test_split_config_schema_requires_exactly_one_of_held_out_or_fraction() -> None:
+    defs = wire_schema()["$defs"]
+    split = defs["SplitConfig"]
+    assert _schema_matches({"held_out": 8}, split, defs)
+    assert _schema_matches({"held_out": 8, "held_out_fraction": None}, split, defs)
+    assert _schema_matches({"held_out_fraction": 0.2}, split, defs)
+    assert _schema_matches({"held_out": None, "held_out_fraction": 0.2}, split, defs)
+    assert not _schema_matches({}, split, defs)
+    assert not _schema_matches({"held_out": None, "held_out_fraction": None}, split, defs)
+    assert not _schema_matches({"held_out": 8, "held_out_fraction": 0.2}, split, defs)
+
+
+def test_provenance_schema_accepts_documented_licence_alias() -> None:
+    defs = wire_schema()["$defs"]
+    assert _schema_matches({"kind": "stock", "source": "agency", "licence": "CC-BY-4.0"}, defs["Provenance"], defs)
