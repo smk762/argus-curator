@@ -153,6 +153,7 @@ def test_api_token_env_matches_cortex_peer_token_and_has_no_legacy_alias(
     """ADR 0014: curator's accepted variable is cortex's peer_token_env('curator'), with no legacy alias."""
     assert API_TOKEN_ENV == declared.API_TOKEN.name == peers.peer_token_env("curator") == "ARGUS_CURATOR_API_TOKEN"
     assert declared.API_TOKEN.aliases == ()
+    monkeypatch.delenv(API_TOKEN_ENV, raising=False)
     monkeypatch.setenv("CURATOR_API_TOKEN", TOKEN)
     assert peers.peer_token("curator") is None
     with TestClient(_app(tmp_path)) as client:
