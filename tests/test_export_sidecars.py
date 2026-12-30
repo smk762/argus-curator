@@ -170,7 +170,7 @@ def test_move_mode_conflicts_on_a_differing_destination_sidecar(tmp_path: Path) 
     Path(img.abs_path).with_suffix(".txt").write_text("new caption")
     dest = tmp_path / "out"
     dest.mkdir()
-    (dest / "photo.png").write_bytes(b"old image")
+    # Keep the destination image absent so only the differing destination sidecar can trigger the conflict.
     (dest / "photo.txt").write_text("old caption")
     result = export_selection(
         _summary(tmp_path, [img]),
@@ -182,6 +182,7 @@ def test_move_mode_conflicts_on_a_differing_destination_sidecar(tmp_path: Path) 
     assert result.conflicts[0].source == "photo.png"
     assert Path(img.abs_path).exists()  # image stayed in source
     assert Path(img.abs_path).with_suffix(".txt").exists()  # sidecar stayed in source
+    assert (dest / "photo.txt").read_text() == "old caption"
 
 
 def test_a_failed_sidecar_does_not_undo_the_image(tmp_path: Path) -> None:
