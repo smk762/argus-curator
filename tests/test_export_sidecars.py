@@ -464,6 +464,87 @@ def test_move_refuses_when_destination_sidecar_is_a_symlink(tmp_path: Path, kind
         assert target.read_text() == "foreign caption"
 
 
+@pytest.mark.parametrize("name", ["photo.txt", "photo.json", "photo.xmp", "photo.jpg.xmp"])
+def test_move_refuses_foreign_sidecar_beside_self_symlink(tmp_path: Path, name: str) -> None:
+    """A self-symlink destination must still run sidecar conflict checks."""
+    import os
+
+    real = tmp_path / "real" / "photo.jpg"
+    real.parent.mkdir()
+    real.write_bytes(b"real image")
+    src = tmp_path / "src" / "photo.jpg"
+    src.parent.mkdir()
+    src.symlink_to(real)
+    img = ImageResult(rel_path="photo.jpg", abs_path=str(src), score=1.0, passed=True, width=100, height=100)
+    dest = tmp_path / "out"
+    dest.mkdir()
+    dst = dest / "photo.jpg"
+    os.link(src, dst, follow_symlinks=False)
+    assert dst.is_symlink() and export_io._same_entry(src, dst)
+    foreign = dest / name
+    foreign.write_text("foreign sidecar")
+
+    result = _move(tmp_path, [img], dest)
+    assert (result.copied, result.skipped, result.sidecars_carried) == (0, 1, 0)
+    assert [(c.source, c.kept) for c in result.conflicts] == [("photo.jpg", name)]
+    assert src.is_symlink() and dst.is_symlink()
+    assert foreign.read_text() == "foreign sidecar"
+
+
+@pytest.mark.parametrize("kind", ["foreign", "dangling"])
+def test_move_refuses_symlink_sidecar_beside_self_symlink(tmp_path: Path, kind: str) -> None:
+    """A foreign or dangling symlink sidecar beside a self-symlink destination is still a conflict."""
+    import os
+
+    real = tmp_path / "real" / "photo.jpg"
+    real.parent.mkdir()
+    real.write_bytes(b"real image")
+    src = tmp_path / "src" / "photo.jpg"
+    src.parent.mkdir()
+    src.symlink_to(real)
+    img = ImageResult(rel_path="photo.jpg", abs_path=str(src), score=1.0, passed=True, width=100, height=100)
+    dest = tmp_path / "out"
+    dest.mkdir()
+    dst = dest / "photo.jpg"
+    os.link(src, dst, follow_symlinks=False)
+    assert dst.is_symlink() and export_io._same_entry(src, dst)
+    other = tmp_path / "other"
+    other.mkdir()
+    target = other / "foreign.txt"
+    if kind == "foreign":
+        target.write_text("foreign caption")
+    (dest / "photo.txt").symlink_to(target)
+
+    result = _move(tmp_path, [img], dest)
+    assert (result.copied, result.skipped, result.sidecars_carried) == (0, 1, 0)
+    assert [(c.source, c.kept) for c in result.conflicts] == [("photo.jpg", "photo.txt")]
+    assert (dest / "photo.txt").is_symlink()
+    if kind == "foreign":
+        assert target.read_text() == "foreign caption"
+
+
+def test_move_refuses_regular_sidecar_when_self_symlink_reached_through_parent_link(tmp_path: Path) -> None:
+    """Moving a symlink onto itself through a parent symlink still refuses a regular source sidecar."""
+    real = tmp_path / "real" / "photo.jpg"
+    real.parent.mkdir()
+    real.write_bytes(b"real image")
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    src = src_dir / "photo.jpg"
+    src.symlink_to(real)
+    side = src_dir / "photo.txt"
+    side.write_text("source caption")
+    img = ImageResult(rel_path="photo.jpg", abs_path=str(src), score=1.0, passed=True, width=100, height=100)
+    dest = tmp_path / "out"
+    dest.symlink_to(src_dir)
+    assert (dest / "photo.jpg").is_symlink() and export_io._same_entry(src, dest / "photo.jpg")
+
+    result = _move(tmp_path, [img], dest)
+    assert (result.copied, result.skipped, result.sidecars_carried) == (0, 1, 0)
+    assert [(c.source, c.kept) for c in result.conflicts] == [("photo.jpg", "photo.txt")]
+    assert src.is_symlink() and side.read_text() == "source caption"
+
+
 def test_move_counts_down_a_sidecar_three_images_share(tmp_path: Path) -> None:
     first, second, side = _shared_pair(tmp_path)
     third = _image(tmp_path / "src" / "photo.webp")
