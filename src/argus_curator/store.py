@@ -190,13 +190,16 @@ class ScanStore:
 
     def load(self, scan_id: str) -> ScanSummary | None:
         path = self._path(scan_id)
-        try:
-            raw = path.read_text(encoding="utf-8")
-        except FileNotFoundError:  # never saved, or a delete got there first
-            return None
+        with self._write_lock:
+            try:
+                raw = path.read_text(encoding="utf-8")
+            except FileNotFoundError:  # never saved, or a delete got there first
+                return None
+            embeddings = self.held_embeddings(scan_id)
+            voice_windows = self.held_voice_windows(scan_id)
         summary = ScanSummary.model_validate_json(raw)
-        summary.embeddings.update(self.held_embeddings(scan_id))
-        summary.voice_windows.update(self.held_voice_windows(scan_id))
+        summary.embeddings.update(embeddings)
+        summary.voice_windows.update(voice_windows)
         return summary
 
     def load_page(

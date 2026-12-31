@@ -180,6 +180,8 @@ def test_move_mode_conflicts_on_a_differing_destination_sidecar(tmp_path: Path) 
     assert result.copied == 0 and result.skipped == 1
     assert len(result.conflicts) == 1
     assert result.conflicts[0].source == "photo.png"
+    assert not (dest / "photo.png").exists()  # image never landed
+    assert (dest / "photo.txt").read_text() == "old caption"  # destination sidecar untouched
     assert Path(img.abs_path).exists()  # image stayed in source
     assert Path(img.abs_path).with_suffix(".txt").exists()  # sidecar stayed in source
     assert (dest / "photo.txt").read_text() == "old caption"
@@ -441,6 +443,29 @@ def test_move_refuses_when_source_sidecar_links_to_destinations_sidecar(tmp_path
     assert not kept.is_symlink() and kept.read_text() == "the only copy"
 
 
+@pytest.mark.parametrize("kind", ["foreign", "dangling"])
+def test_move_refuses_when_destination_sidecar_is_a_symlink(tmp_path: Path, kind: str) -> None:
+    """A symlink at the destination sidecar path must not bypass split-move conflict detection."""
+    img = _image(tmp_path / "src" / "photo.jpg")
+    (tmp_path / "src" / "photo.txt").write_text("this image's caption")
+    dest = tmp_path / "out"
+    dest.mkdir()
+    other = tmp_path / "other"
+    other.mkdir()
+    target = other / "foreign.txt"
+    if kind == "foreign":
+        target.write_text("foreign caption")
+    (dest / "photo.txt").symlink_to(target)
+
+    result = _move(tmp_path, [img], dest)
+    assert (result.copied, result.skipped, result.sidecars_carried) == (0, 1, 0)
+    assert [(c.source, c.kept) for c in result.conflicts] == [("photo.jpg", "photo.txt")]
+    assert not (dest / "photo.jpg").exists() and Path(img.abs_path).is_file()
+    assert (dest / "photo.txt").is_symlink()
+    if kind == "foreign":
+        assert target.read_text() == "foreign caption"
+
+
 def test_move_counts_down_a_sidecar_three_images_share(tmp_path: Path) -> None:
     first, second, side = _shared_pair(tmp_path)
     third = _image(tmp_path / "src" / "photo.webp")
@@ -626,6 +651,50 @@ def test_a_move_across_filesystems_never_writes_through_a_stale_link(
     assert other.read_bytes() == b"another original"
     assert not dst.is_symlink() and dst.read_bytes() == b"the moved image"
     assert not src.exists()
+
+
+def test_copy_mode_resolves_source_link_pointing_through_dst_before_unlinking(tmp_path: Path) -> None:
+    """Copy mode resolves src -> dst -> real before unlinking dst, so dst is copied without dangling src."""
+    real = tmp_path / "library" / "real.png"
+    real.parent.mkdir()
+    real.write_bytes(b"real image bytes")
+    dst = tmp_path / "out" / "photo.png"
+    dst.parent.mkdir()
+    dst.symlink_to(real)
+    src = tmp_path / "src" / "photo.png"
+    src.parent.mkdir()
+    src.symlink_to(dst)
+
+    export_io.transfer_one(src, dst, "copy")
+    assert not dst.is_symlink() and dst.read_bytes() == b"real image bytes"
+    assert real.read_bytes() == b"real image bytes"
+    assert src.is_symlink() and src.exists() and src.read_bytes() == b"real image bytes"
+
+
+def test_move_does_not_fall_back_to_copy_on_non_exdev_rename_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """_move_file only falls back to copy+replace on EXDEV; non-EXDEV rename errors raise without copying."""
+    import shutil
+
+    src = tmp_path / "src" / "photo.png"
+    src.parent.mkdir()
+    src.write_bytes(b"the moved image")
+    dst = tmp_path / "out" / "photo.png"
+    dst.mkdir(parents=True)  # directory at dst makes os.rename raise EISDIR
+
+    copied: list[tuple[object, object]] = []
+    real_copy2 = shutil.copy2
+
+    def spy_copy2(a: object, b: object, **kwargs: object) -> object:
+        copied.append((a, b))
+        return real_copy2(a, b, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(shutil, "copy2", spy_copy2)
+    with pytest.raises(IsADirectoryError):
+        export_io._move_file(src, dst)
+    assert copied == []
+    assert src.read_bytes() == b"the moved image"
 
 
 def test_a_move_that_dies_across_filesystems_can_be_tried_again(

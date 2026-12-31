@@ -73,6 +73,79 @@ def test_upload_over_the_cap_is_413_and_saves_nothing(capped: tuple[TestClient, 
     assert not any((root / "in").iterdir())
 
 
+def test_upload_refuses_chunked_body_and_unauthenticated_request_before_parsing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from starlette.requests import Request as StarletteRequest
+
+    monkeypatch.setenv("ARGUS_CURATOR_MAX_UPLOAD_MB", str(1 / 1024))
+    monkeypatch.setenv("ARGUS_CURATOR_API_TOKEN", "secret-token")
+    root = tmp_path / "mount"
+    root.mkdir()
+    app = create_app(cache_dir=str(tmp_path / "cache"), source_root=str(root))
+
+    parsed = False
+    real_form = StarletteRequest.form
+
+    def spy_form(self, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        nonlocal parsed
+        parsed = True
+        return real_form(self, *args, **kwargs)
+
+    monkeypatch.setattr(StarletteRequest, "form", spy_form)
+
+    with TestClient(app) as client:
+        # 1. Missing token is rejected with 401 before multipart parsing runs.
+        resp = client.post(
+            "/upload",
+            data={"folder": "in"},
+            files=[("files", ("a.png", _png_bytes(), "image/png"))],
+        )
+        assert resp.status_code == 401
+        assert not parsed
+
+        # 2. Chunked multipart (no Content-Length) is rejected with 411 before parsing.
+        boundary = "----argusboundary"
+        body = (
+            (
+                f"--{boundary}\r\n"
+                'Content-Disposition: form-data; name="folder"\r\n\r\nin\r\n'
+                f"--{boundary}\r\n"
+                'Content-Disposition: form-data; name="files"; filename="a.png"\r\n'
+                "Content-Type: image/png\r\n\r\n"
+            ).encode()
+            + _png_bytes()
+            + f"\r\n--{boundary}--\r\n".encode()
+        )
+
+        def chunks():  # noqa: ANN202
+            yield body
+
+        resp = client.post(
+            "/upload",
+            content=chunks(),
+            headers={
+                "Authorization": "Bearer secret-token",
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+            },
+        )
+        assert resp.status_code == 411
+        assert not parsed
+
+        # 3. Declared Content-Length past the aggregate cap is rejected with 413 before parsing.
+        resp = client.post(
+            "/upload",
+            content=b"x",
+            headers={
+                "Authorization": "Bearer secret-token",
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "Content-Length": str(10 * 1024 * 1024),
+            },
+        )
+        assert resp.status_code == 413
+        assert not parsed
+
+
 async def test_read_upload_stops_at_the_cap_when_the_size_is_unknown() -> None:
     """The guard itself, for an upload whose size the parser did not record."""
     from argus_cortex.limits import TooLarge, read_upload
