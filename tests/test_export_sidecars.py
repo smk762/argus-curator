@@ -627,6 +627,24 @@ def test_a_move_across_filesystems_never_writes_through_a_stale_link(
     assert not src.exists()
 
 
+def test_copy_mode_resolves_source_link_pointing_through_dst_before_unlinking(tmp_path: Path) -> None:
+    """Copy mode resolves src -> dst -> real before unlinking dst, so dst is copied without dangling src."""
+    real = tmp_path / "library" / "real.png"
+    real.parent.mkdir()
+    real.write_bytes(b"real image bytes")
+    dst = tmp_path / "out" / "photo.png"
+    dst.parent.mkdir()
+    dst.symlink_to(real)
+    src = tmp_path / "src" / "photo.png"
+    src.parent.mkdir()
+    src.symlink_to(dst)
+
+    export_io.transfer_one(src, dst, "copy")
+    assert not dst.is_symlink() and dst.read_bytes() == b"real image bytes"
+    assert real.read_bytes() == b"real image bytes"
+    assert src.is_symlink() and src.exists() and src.read_bytes() == b"real image bytes"
+
+
 def test_a_move_that_dies_across_filesystems_can_be_tried_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
