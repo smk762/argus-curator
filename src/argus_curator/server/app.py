@@ -58,7 +58,7 @@ try:
     from argus_cortex.net import UrlRefused, check_url
     from argus_cortex.server import WriteGuard, api_token, api_token_required, cross_site_refuse, env_flag
     from argus_cortex.service import install_health
-    from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+    from fastapi import Depends, FastAPI, HTTPException, Query, Request
     from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
     from starlette.datastructures import Headers
 except ImportError as exc:  # pragma: no cover
@@ -501,6 +501,10 @@ _FACES_MAX_BYTES = 64 * 1024 * 1024
 # the declared-length pre-check allows this much over the cap; read_upload then
 # holds the file itself to the exact cap.
 _MULTIPART_OVERHEAD = 64 * 1024
+# Aggregate caps for multi-file POST /upload requests, checked before request.form()
+# spools parts to disk.
+_UPLOAD_MAX_FILES = 100
+_UPLOAD_MAX_TOTAL_BYTES = 512 * 1024 * 1024
 # POST /faces calls in flight at once. Each buffers and decodes up to
 # _FACES_MAX_BYTES; past this a call is refused (503, Retry-After) instead of queued.
 _FACES_CONCURRENCY = 2
@@ -1638,64 +1642,85 @@ def create_app(
         return FileResponse(target, media_type=_IMAGE_TYPES[target.suffix.lower()])
 
     @app.post("/upload")
-    async def upload(
-        files: list[UploadFile] = File(..., description="image files to save"),
-        folder: str = Form(..., description="target folder relative to the source root"),
-    ) -> dict[str, Any]:
+    async def upload(request: Request) -> dict[str, Any]:
         """Save uploaded images into a folder under the configured source root.
 
         Non-image files and names that already exist in the target folder are
         reported in ``skipped`` (existing files are never overwritten).
         """
         root = _root_or_400(default_source, "source", declared.SCAN_ROOT.name)
-        target = _resolve_within(root, folder)
-        rel = target.relative_to(root.resolve()).as_posix()
-        rel = "" if rel == "." else rel
-        await asyncio.to_thread(target.mkdir, parents=True, exist_ok=True)
 
-        # Refused before anything is saved when the parser already knows a file is over the cap;
-        # read_upload below is the guard for any it doesn't.
-        for item in files:
-            if isinstance(item.size, int) and item.size > max_upload:
-                raise HTTPException(
-                    status_code=413,
-                    detail=f"{Path(item.filename or '').name or 'upload'} is larger than {max_upload} bytes",
-                )
+        # Taking raw Request ensures the app-wide api_token dependency runs before
+        # any multipart body is read. Enforce Content-Length and an aggregate cap
+        # before calling request.form() so Starlette cannot spool an unbounded body.
+        content_type = (request.headers.get("content-type") or "").lower()
+        if not content_type.startswith("multipart/"):
+            raise HTTPException(status_code=400, detail="upload requires multipart/form-data")
+        declared_len = (request.headers.get("content-length") or "").strip()
+        if not declared_len:
+            raise HTTPException(status_code=411, detail="a multipart upload needs a Content-Length")
+        if not (declared_len.isascii() and declared_len.isdigit()):
+            raise HTTPException(status_code=400, detail="Content-Length is not a number")
+        max_total = max(max_upload, min(max_upload * _UPLOAD_MAX_FILES, _UPLOAD_MAX_TOTAL_BYTES))
+        if int(declared_len) > max_total + _MULTIPART_OVERHEAD:
+            raise HTTPException(status_code=413, detail=f"upload is larger than {max_total} bytes")
 
-        saved = 0
-        skipped: list[str] = []
-        errors: list[dict[str, str]] = []
-        for item in files:
-            try:
-                name = safe_basename(item.filename or "")  # one safe segment; ``\\`` is a separator too
-            except PathRefused:
-                errors.append({"name": item.filename or "", "detail": "missing filename"})
-                continue
-            if Path(name).suffix.lower() not in SUPPORTED_EXTS:
-                skipped.append(name)
-                continue
-            # ``name`` is already one safe segment. Join without resolving: a dangling
-            # symlink at dest must stay visible to the is_symlink skip below.
-            dest = target / name
-            # is_symlink too: exists() follows a link, so a dangling one reads as free.
-            if dest.exists() or dest.is_symlink():
-                skipped.append(name)
-                continue
-            try:
-                data = await read_upload(item, max_upload, what=name)
-            except TooLarge as exc:
-                raise HTTPException(status_code=413, detail=str(exc)) from None
-            except BadInput as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from None
-            try:
-                await asyncio.to_thread(_write_new, dest, data)
-                saved += 1
-            except FileExistsError:  # another upload, or a link, took the name meanwhile
-                skipped.append(name)
-            except OSError as exc:
-                errors.append({"name": name, "detail": f"cannot save: {exc}"})
+        async with request.form(max_files=_UPLOAD_MAX_FILES) as form:
+            raw_folder = form.get("folder")
+            if not isinstance(raw_folder, str):
+                raise HTTPException(status_code=422, detail="missing folder")
+            files = [v for v in form.getlist("files") if hasattr(v, "read")]
+            if not files:
+                raise HTTPException(status_code=422, detail="missing files")
 
-        return {"folder": rel, "saved": saved, "skipped": skipped, "errors": errors}
+            target = _resolve_within(root, raw_folder)
+            rel = target.relative_to(root.resolve()).as_posix()
+            rel = "" if rel == "." else rel
+            await asyncio.to_thread(target.mkdir, parents=True, exist_ok=True)
+
+            # Refused before anything is saved when the parser already knows a file is over the cap;
+            # read_upload below is the guard for any it doesn't.
+            for item in files:
+                if isinstance(item.size, int) and item.size > max_upload:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"{Path(item.filename or '').name or 'upload'} is larger than {max_upload} bytes",
+                    )
+
+            saved = 0
+            skipped: list[str] = []
+            errors: list[dict[str, str]] = []
+            for item in files:
+                try:
+                    name = safe_basename(item.filename or "")  # one safe segment; ``\\`` is a separator too
+                except PathRefused:
+                    errors.append({"name": item.filename or "", "detail": "missing filename"})
+                    continue
+                if Path(name).suffix.lower() not in SUPPORTED_EXTS:
+                    skipped.append(name)
+                    continue
+                # ``name`` is already one safe segment. Join without resolving: a dangling
+                # symlink at dest must stay visible to the is_symlink skip below.
+                dest = target / name
+                # is_symlink too: exists() follows a link, so a dangling one reads as free.
+                if dest.exists() or dest.is_symlink():
+                    skipped.append(name)
+                    continue
+                try:
+                    data = await read_upload(item, max_upload, what=name)
+                except TooLarge as exc:
+                    raise HTTPException(status_code=413, detail=str(exc)) from None
+                except BadInput as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from None
+                try:
+                    await asyncio.to_thread(_write_new, dest, data)
+                    saved += 1
+                except FileExistsError:  # another upload, or a link, took the name meanwhile
+                    skipped.append(name)
+                except OSError as exc:
+                    errors.append({"name": name, "detail": f"cannot save: {exc}"})
+
+            return {"folder": rel, "saved": saved, "skipped": skipped, "errors": errors}
 
     def _validate_export(req: ExportRequest) -> tuple[ScanSummary, ExportRequest]:
         """Shared gate for both export endpoints.
