@@ -153,6 +153,8 @@ def _refuse_split_move(src: Path, dst: Path, rel_path: str, carry: bool, consent
     for name in _SIDECAR_NAMES:
         side, target = name(src), name(dst)
         if target.is_symlink():
+            if carry and _same_entry(side, target):
+                continue
             raise MoveConflict(target)
         if not target.is_file():
             continue

@@ -197,7 +197,7 @@ def _move_file(src: Path, dst: Path) -> None:
         return
     except OSError as exc:
         if exc.errno != errno.EXDEV:
-            raise  # only cross-device moves fall back to copy + replace
+            raise  # only EXDEV means another filesystem; other errors should fail immediately
     tmp = dst.with_name(f".{secrets.token_hex(8)}.tmp")  # no dst.name: it may already be as long as a name can be
     try:
         shutil.copy2(src, tmp)
@@ -263,20 +263,17 @@ def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
             dst.unlink()
         dst.symlink_to(target)
     else:  # copy
-        # Resolve a link source before touching dst: a source linking through dst
-        # (src -> dst -> X) would otherwise become dangling once dst is unlinked.
-        if src.is_symlink():
-            target = src.resolve()
-            if target == dst.parent.resolve() / dst.name:
-                raise shutil.SameFileError(f"{src} resolves to {dst}")
-            if dst.is_symlink():
-                dst.unlink()
-            shutil.copy2(target, dst)
-        else:
-            if dst.is_symlink():
-                # A link left by an earlier symlink export: copying through it would overwrite its target.
-                dst.unlink()
-            shutil.copy2(src, dst)
+        # Resolve a link source before dst changes: a source linking through dst
+        # (src -> dst -> X) would otherwise dangle once dst is unlinked.
+        real_src = src.resolve() if src.is_symlink() else src
+        if src.is_symlink() and real_src == dst.parent.resolve() / dst.name:
+            raise shutil.SameFileError(f"{src} resolves to {dst}")
+        if dst.is_symlink():
+            if src.is_symlink() and not real_src.exists():
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(src))
+            # A link left by an earlier symlink export: copying through it would overwrite its target.
+            dst.unlink()
+        shutil.copy2(real_src, dst)
 
 
 def process_umask() -> int:
