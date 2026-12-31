@@ -1452,20 +1452,13 @@ def test_a_rebound_host_cannot_read_scans_images_or_folders(dataset: Path, tmp_p
     assert TestClient(named, base_url="http://rebind.example").get("/health").status_code == 200
 
 
-def test_a_rebound_host_is_refused_on_websocket_and_unknown_scopes() -> None:
-    """The Host guard covers every scope except lifespan, including a future WebSocket."""
+def test_a_rebound_host_is_refused_on_a_websocket(tmp_path: Path) -> None:
+    """There is no websocket route yet; one added later is behind the Host check already."""
     import asyncio
 
-    from argus_curator.server.app import _HostGuard
+    app = create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"))
 
-    reached: list[str] = []
-
-    async def inner(scope: dict, receive: object, send: object) -> None:
-        reached.append(str(scope.get("type")))
-
-    guard = _HostGuard(inner, trusted=set())
-
-    async def run(scope: dict) -> list[dict]:
+    async def close(host: bytes) -> dict:
         sent: list[dict] = []
 
         async def receive() -> dict:
@@ -1474,23 +1467,23 @@ def test_a_rebound_host_is_refused_on_websocket_and_unknown_scopes() -> None:
         async def send(message: dict) -> None:
             sent.append(message)
 
-        await guard(scope, receive, send)
-        return sent
+        scope = {"type": "websocket", "path": "/ws", "headers": [(b"host", host)], "query_string": b""}
+        await app(scope, receive, send)
+        (message,) = sent
+        return message
 
-    closed = asyncio.run(run({"type": "websocket", "headers": [(b"host", b"rebind.example")]}))
-    assert closed == [{"type": "websocket.close", "code": 4403, "reason": "untrusted Host"}]
-    assert reached == []
+    assert asyncio.run(close(b"rebind.example")) == {
+        "type": "websocket.close",
+        "code": 1008,
+        "reason": "untrusted Host",
+    }
+    # Past the guard, the router closes it: no such route.
+    assert asyncio.run(close(b"127.0.0.1")).get("reason") != "untrusted Host"
 
-    asyncio.run(run({"type": "websocket", "headers": [(b"host", b"127.0.0.1")]}))
-    assert reached == ["websocket"]
 
-    reached.clear()
-    asyncio.run(run({"type": "lifespan"}))
-    assert reached == ["lifespan"]
-
-    reached.clear()
-    asyncio.run(run({"type": "other", "headers": [(b"host", b"127.0.0.1")]}))
-    assert reached == []
+def test_a_host_with_userinfo_is_refused(tmp_path: Path) -> None:
+    app = create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"))
+    assert TestClient(app).get("/health", headers={"Host": "rebind.example@localhost"}).status_code == 403
 
 
 def test_upload_from_a_trusted_host_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

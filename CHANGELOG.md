@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Needs argus-cortex 0.28 (`>=0.28.0,<0.29`).
+- The `Host` check is argus-cortex's `HostGuard` in place of curator's own copy. The same hosts are answered, except that
+  a `Host` with userinfo, a path or a bad port (`name@localhost`) is now refused.
 
 ### Fixed
 

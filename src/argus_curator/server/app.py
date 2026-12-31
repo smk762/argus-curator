@@ -33,19 +33,15 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import io
-import ipaddress
 import json
 import os
 import queue
-import re
-import socket
 import threading
 import uuid
 from collections.abc import AsyncIterator
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 try:
     # Inside the guard with fastapi: argus_cortex.server ships in argus-cortex 0.2.0+
@@ -56,11 +52,10 @@ try:
     from argus_cortex.gpu import aregistered
     from argus_cortex.limits import BadInput, TooLarge, read_body, read_upload
     from argus_cortex.net import UrlRefused, check_url
-    from argus_cortex.server import WriteGuard, api_token, api_token_required, cross_site_refuse, env_flag
+    from argus_cortex.server import HostGuard, WriteGuard, api_token, api_token_required, cross_site_refuse, env_flag
     from argus_cortex.service import install_health
     from fastapi import Depends, FastAPI, HTTPException, Query, Request
-    from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
-    from starlette.datastructures import Headers
+    from fastapi.responses import FileResponse, Response, StreamingResponse
 except ImportError as exc:  # pragma: no cover
     raise ImportError("Server requires: pip install argus-curator[server]") from exc
 
@@ -609,73 +604,6 @@ def _faces_from_bytes(data: bytes, body: bool = False) -> dict[str, Any]:
 API_TOKEN_ENV = declared.API_TOKEN.name
 
 
-def _request_hostname(hostport: str) -> str | None:
-    """The host of a ``Host`` header (``h``, ``h:80``, ``[::1]:80``), lower-cased, or None when it does not parse."""
-    try:
-        name = urlsplit("//" + hostport).hostname
-    except ValueError:
-        return None
-    return name.lower().rstrip(".") if name else None
-
-
-# Dotted numeric forms libc's inet_aton accepts (127.1, 0x7f.0.0.1) and ipaddress.ip_address does not.
-# cortex's HostGuard parses these itself: use it and drop this.
-_INET_ATON_FORM = re.compile(r"^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$", re.IGNORECASE)
-
-
-def _host_rebind_proof(host: str) -> bool:
-    """True when *host* cannot be a DNS name an attacker rebound onto this server.
-
-    An IP literal, including the shorthand forms HTTP clients parse with ``inet_aton``, or ``localhost``,
-    can only be sent by a client that addressed the server that way. A DNS name is not proof.
-    """
-    if host == "localhost":
-        return True
-    try:
-        ipaddress.ip_address(host)
-        return True
-    except ValueError:
-        pass
-    if _INET_ATON_FORM.fullmatch(host) is None:
-        return False
-    try:
-        socket.inet_aton(host)
-    except OSError:
-        return False
-    return True
-
-
-class _HostGuard:
-    """Refuse every request whose Host is a DNS name this server has not been told it is reached by.
-
-    The write-guard only sees unsafe methods, so a rebinding page could otherwise GET images, scans and
-    the folder tree. IP literals and localhost need no entry; a UI on a DNS name lists it in
-    ``ARGUS_CURATOR_TRUSTED_HOSTS``, the same list as same-host writes.
-    """
-
-    def __init__(self, app: Any, trusted: set[str]) -> None:
-        self.app = app
-        self.trusted = trusted
-
-    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        kind = scope.get("type")
-        if kind == "lifespan":
-            await self.app(scope, receive, send)
-            return
-        if kind not in ("http", "websocket"):
-            # Fail closed: an unknown scope is not a free pass around the Host check.
-            return
-        host = Headers(scope=scope).get("host")
-        name = _request_hostname(host) if host else None
-        if name is None or (name not in self.trusted and not _host_rebind_proof(name)):
-            if kind == "websocket":
-                await send({"type": "websocket.close", "code": 4403, "reason": "untrusted Host"})
-                return
-            await JSONResponse({"detail": "untrusted Host"}, status_code=403)(scope, receive, send)
-            return
-        await self.app(scope, receive, send)
-
-
 def create_app(
     cors: bool = False,
     cors_origins: list[str] | None = None,
@@ -765,7 +693,7 @@ def create_app(
     app.add_middleware(WriteGuard, refuse=cross_site_refuse(trusted_origins, trusted_hosts))
     # Outside the write-guard (added later, so it runs first) and inside CORS: a rebound
     # Host is a 403 on GET as well as POST, and a browser still receives the CORS headers.
-    app.add_middleware(_HostGuard, trusted={h.strip().lower().rstrip(".") for h in trusted_hosts if h.strip()})
+    app.add_middleware(HostGuard, trusted_hosts=trusted_hosts)
 
     if cors or cors_origins or cors_allow_any:
         from fastapi.middleware.cors import CORSMiddleware
