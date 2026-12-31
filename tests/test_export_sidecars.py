@@ -440,6 +440,29 @@ def test_move_refuses_when_source_sidecar_links_to_destinations_sidecar(tmp_path
     assert not kept.is_symlink() and kept.read_text() == "the only copy"
 
 
+@pytest.mark.parametrize("kind", ["foreign", "dangling"])
+def test_move_refuses_when_destination_sidecar_is_a_symlink(tmp_path: Path, kind: str) -> None:
+    """A symlink at the destination sidecar path must not bypass split-move conflict detection."""
+    img = _image(tmp_path / "src" / "photo.jpg")
+    (tmp_path / "src" / "photo.txt").write_text("this image's caption")
+    dest = tmp_path / "out"
+    dest.mkdir()
+    other = tmp_path / "other"
+    other.mkdir()
+    target = other / "foreign.txt"
+    if kind == "foreign":
+        target.write_text("foreign caption")
+    (dest / "photo.txt").symlink_to(target)
+
+    result = _move(tmp_path, [img], dest)
+    assert (result.copied, result.skipped, result.sidecars_carried) == (0, 1, 0)
+    assert [(c.source, c.kept) for c in result.conflicts] == [("photo.jpg", "photo.txt")]
+    assert not (dest / "photo.jpg").exists() and Path(img.abs_path).is_file()
+    assert (dest / "photo.txt").is_symlink()
+    if kind == "foreign":
+        assert target.read_text() == "foreign caption"
+
+
 def test_move_counts_down_a_sidecar_three_images_share(tmp_path: Path) -> None:
     first, second, side = _shared_pair(tmp_path)
     third = _image(tmp_path / "src" / "photo.webp")
