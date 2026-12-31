@@ -645,6 +645,32 @@ def test_copy_mode_resolves_source_link_pointing_through_dst_before_unlinking(tm
     assert src.is_symlink() and src.exists() and src.read_bytes() == b"real image bytes"
 
 
+def test_move_does_not_fall_back_to_copy_on_non_exdev_rename_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """_move_file only falls back to copy+replace on EXDEV; non-EXDEV rename errors raise without copying."""
+    import shutil
+
+    src = tmp_path / "src" / "photo.png"
+    src.parent.mkdir()
+    src.write_bytes(b"the moved image")
+    dst = tmp_path / "out" / "photo.png"
+    dst.mkdir(parents=True)  # directory at dst makes os.rename raise EISDIR
+
+    copied: list[tuple[object, object]] = []
+    real_copy2 = shutil.copy2
+
+    def spy_copy2(a: object, b: object, **kwargs: object) -> object:
+        copied.append((a, b))
+        return real_copy2(a, b, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(shutil, "copy2", spy_copy2)
+    with pytest.raises(IsADirectoryError):
+        export_io._move_file(src, dst)
+    assert copied == []
+    assert src.read_bytes() == b"the moved image"
+
+
 def test_a_move_that_dies_across_filesystems_can_be_tried_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

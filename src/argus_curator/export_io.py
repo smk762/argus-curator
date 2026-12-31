@@ -193,8 +193,9 @@ def _move_file(src: Path, dst: Path) -> None:
     try:
         os.rename(src, dst)
         return
-    except OSError:
-        pass  # another filesystem: copy, as shutil.move does
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise  # only EXDEV means another filesystem; other errors should fail immediately
     tmp = dst.with_name(f".{secrets.token_hex(8)}.tmp")  # no dst.name: it may already be as long as a name can be
     try:
         shutil.copy2(src, tmp)
