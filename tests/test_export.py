@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from argus_curator import export as export_mod
+from argus_curator import export_io as export_io_mod
 from argus_curator import scan_folder
 from argus_curator.export import export_selection
 from argus_curator.export_io import MoveConflict, plan_dest_paths, refuse_replacing, transfer_one, write_text_atomically
@@ -285,6 +286,43 @@ def test_a_missing_source_is_a_move_conflict_not_file_not_found(tmp_path: Path) 
         refuse_replacing(src, dst)
     assert caught.value.kept == dst
     assert dst.read_bytes() == b"only copy"
+
+
+def test_a_destination_that_vanishes_before_lstat_is_a_move_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src, dst = tmp_path / "src.png", tmp_path / "out" / "x.png"
+    src.write_bytes(b"source")
+    dst.parent.mkdir()
+    dst.write_bytes(b"destination")
+
+    real_lstat = export_io_mod.os.lstat
+
+    def vanish_on_destination(path: Path) -> os.stat_result:
+        if path == dst:
+            dst.unlink()
+            return real_lstat(path)
+        return real_lstat(path)
+
+    monkeypatch.setattr(export_io_mod.os, "lstat", vanish_on_destination)
+    with pytest.raises(MoveConflict) as caught:
+        refuse_replacing(src, dst)
+    assert caught.value.kept == dst
+
+
+def test_comparison_io_error_is_a_move_conflict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src, dst = tmp_path / "src.png", tmp_path / "out" / "x.png"
+    src.write_bytes(b"source")
+    dst.parent.mkdir()
+    dst.write_bytes(b"destination")
+
+    def deny_comparison(*args: object, **kwargs: object) -> bool:
+        raise PermissionError("comparison denied")
+
+    monkeypatch.setattr(export_io_mod.filecmp, "cmp", deny_comparison)
+    with pytest.raises(MoveConflict) as caught:
+        refuse_replacing(src, dst)
+    assert caught.value.kept == dst
 
 
 def test_a_source_that_vanishes_before_the_move_is_reported_as_a_conflict(
