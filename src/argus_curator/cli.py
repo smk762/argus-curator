@@ -1567,7 +1567,7 @@ def serve(
     host: str = Option(
         "127.0.0.1",  # argus_cortex.server.DEFAULT_BIND (a literal: --help must not import the server extra)
         "--host",
-        help="Host to bind to (loopback by default). Off loopback (e.g. 0.0.0.0) every write needs "
+        help="Host to bind to (loopback by default). Off loopback (e.g. 0.0.0.0) every write, /image and /thumb need "
         "ARGUS_CURATOR_API_TOKEN as a bearer token",
     ),
     cors: bool = Option(False, "--cors", help="Enable CORS for the localhost dev frontend (:3000)"),
@@ -1605,7 +1605,7 @@ def serve(
     root is not configured.
 
     Every route that is not a read (scan, select, faces, upload, delete, export,
-    cancel, purge) needs ARGUS_CURATOR_API_TOKEN as a bearer token once it is
+    cancel, purge), and /image and /thumb, needs ARGUS_CURATOR_API_TOKEN as a bearer token once it is
     set. Unset, those routes are open on a loopback bind and answer 503 on any
     other (--host 0.0.0.0, as in the Docker image).
     """
@@ -1621,13 +1621,13 @@ def serve(
     from argus_curator import declared
     from argus_curator.server.app import create_app
 
-    # Without the token, the write routes stay open only on a server nothing off this machine can reach by its bind
-    # address (cortex ADR-0012, docs/adr/0014).
+    # Without the token, the write routes and the image reads stay open only on a server nothing off this machine can
+    # reach by its bind address (cortex ADR-0012, docs/adr/0014, 0017).
     loopback = is_loopback_host(host)
     if not loopback and not api_token_required(declared.API_TOKEN, open_without_token=True):
         typer.echo(
-            f"Warning: binding {host} with {declared.API_TOKEN.name} unset: every write route (scan, select, upload, delete, "
-            "export) answers 503 until it is set. Callers send it as Authorization: Bearer.",
+            f"Warning: binding {host} with {declared.API_TOKEN.name} unset: the write routes (scan, select, upload, delete, "
+            "export), /image and /thumb answer 503 until it is set. Callers send it as Authorization: Bearer.",
             err=True,
         )
     application = create_app(

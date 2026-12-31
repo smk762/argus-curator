@@ -188,7 +188,7 @@ relative to --source-root / --export-root; the endpoints refuse when their
 root is not configured.
 
 Every route that is not a read (scan, select, faces, upload, delete, export,
-cancel, purge) needs ARGUS_CURATOR_API_TOKEN as a bearer token once it is
+cancel, purge), and /image and /thumb, needs ARGUS_CURATOR_API_TOKEN as a bearer token once it is
 set. Unset, those routes are open on a loopback bind and answer 503 on any
 other (--host 0.0.0.0, as in the Docker image).
 
@@ -201,7 +201,7 @@ $ argus-curator serve [OPTIONS]
 **Options**:
 
 * `-p, --port <int>`: Port to listen on  [default: 8101]
-* `--host <str>`: Host to bind to (loopback by default). Off loopback (e.g. 0.0.0.0) every write needs ARGUS_CURATOR_API_TOKEN as a bearer token  [default: 127.0.0.1]
+* `--host <str>`: Host to bind to (loopback by default). Off loopback (e.g. 0.0.0.0) every write, /image and /thumb need ARGUS_CURATOR_API_TOKEN as a bearer token  [default: 127.0.0.1]
 * `--cors`: Enable CORS for the localhost dev frontend (:3000)
 * `--cors-origin <list[str]>`: Allowed CORS origin (repeatable; implies CORS; or ARGUS_CURATOR_CORS_ORIGINS)
 * `--cors-any`: Allow ANY origin, credential-less (public demos only; implies CORS)
