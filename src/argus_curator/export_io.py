@@ -9,6 +9,7 @@ and the names of the export's own files. It imports neither ``export`` nor
 
 from __future__ import annotations
 
+import errno
 import filecmp
 import hashlib
 import os
@@ -159,10 +160,10 @@ def refuse_replacing(src: Path, dst: Path) -> None:
     filecmp.clear_cache()  # it answers by path, size and mtime, so an old "same" could cover new bytes
     if dst.is_symlink() or not dst.exists():
         return
-    dst_stat = os.lstat(dst)
-    # src may already be gone. lstat or filecmp.cmp would raise FileNotFoundError,
-    # which callers handling MoveConflict would miss, and dst may be the only copy.
+    # src or dst may already be gone, or comparison I/O may fail. Those errors
+    # mean the bytes cannot be proved identical, and dst may be the only copy.
     try:
+        dst_stat = os.lstat(dst)
         src_stat = os.lstat(src)
         if (
             not stat.S_ISREG(dst_stat.st_mode)
@@ -171,13 +172,15 @@ def refuse_replacing(src: Path, dst: Path) -> None:
             or not filecmp.cmp(src, dst, shallow=False)
         ):
             raise MoveConflict(dst)
-    except FileNotFoundError as exc:
+    except OSError as exc:
         raise MoveConflict(dst) from exc
 
 
 def refuse_replacing_text(text: str, dst: Path) -> None:
     """:func:`refuse_replacing` for a file a move writes rather than moves: *text*, about to go to *dst*."""
-    if dst.is_symlink() or not dst.exists():
+    if dst.is_symlink():
+        raise MoveConflict(dst)
+    if not dst.exists():
         return
     if not dst.is_file() or dst.read_bytes() != text.encode("utf-8"):
         raise MoveConflict(dst)
@@ -192,8 +195,9 @@ def _move_file(src: Path, dst: Path) -> None:
     try:
         os.rename(src, dst)
         return
-    except OSError:
-        pass  # another filesystem: copy, as shutil.move does
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise  # only EXDEV means another filesystem; other errors should fail immediately
     tmp = dst.with_name(f".{secrets.token_hex(8)}.tmp")  # no dst.name: it may already be as long as a name can be
     try:
         shutil.copy2(src, tmp)
@@ -259,10 +263,17 @@ def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
             dst.unlink()
         dst.symlink_to(target)
     else:  # copy
+        # Resolve a link source before dst changes: a source linking through dst
+        # (src -> dst -> X) would otherwise dangle once dst is unlinked.
+        real_src = src.resolve() if src.is_symlink() else src
+        if src.is_symlink() and real_src == dst.parent.resolve() / dst.name:
+            raise shutil.SameFileError(f"{src} resolves to {dst}")
         if dst.is_symlink():
+            if src.is_symlink() and not real_src.exists():
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(src))
             # A link left by an earlier symlink export: copying through it would overwrite its target.
             dst.unlink()
-        shutil.copy2(src, dst)
+        shutil.copy2(real_src, dst)
 
 
 def process_umask() -> int:

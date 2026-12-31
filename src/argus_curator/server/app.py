@@ -1221,24 +1221,28 @@ def create_app(
         await asyncio.to_thread(_require_detector, req)
         scan_id = _claim_scan(folder, req)
         requested = _requested_checks(req)
+
+        def _run_and_release() -> ScanSummary:
+            try:
+                summary = _run_scan(
+                    req,
+                    folder,
+                    scan_id,
+                    progress=lambda payload: _note_progress(scan_id, requested, payload),
+                )
+                store.save(summary)
+                return summary
+            finally:
+                gate.finish(scan_id)
+
         try:
-            summary = await asyncio.to_thread(
-                _run_scan,
-                req,
-                folder,
-                scan_id,
-                progress=lambda payload: _note_progress(scan_id, requested, payload),
-            )
-            store.save(summary)
-            return summary
+            return await asyncio.to_thread(_run_and_release)
         except scanner.ScanCancelled as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except GPU_UNAVAILABLE as exc:
             raise _gpu_unavailable(exc) from exc
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"scan failed: {exc}") from exc
-        finally:
-            gate.finish(scan_id)
 
     @app.post("/scan/folder/stream")
     async def scan_folder_stream(req: ScanRequest) -> StreamingResponse:
@@ -1648,36 +1652,38 @@ def create_app(
         Non-image files and names that already exist in the target folder are
         reported in ``skipped`` (existing files are never overwritten).
         """
-        root = _root_or_400(default_source, "source", declared.SCAN_ROOT.name)
-
-        # Taking raw Request ensures the app-wide api_token dependency runs before
-        # any multipart body is read. Enforce Content-Length and an aggregate cap
-        # before calling request.form() so Starlette cannot spool an unbounded body.
         content_type = (request.headers.get("content-type") or "").lower()
         if not content_type.startswith("multipart/"):
-            raise HTTPException(status_code=400, detail="upload requires multipart/form-data")
+            raise HTTPException(status_code=422, detail="upload expects multipart/form-data")
+        # Refused by its declared length before parsing; without a declared length
+        # (chunked) the parser would spool a body of any size to disk. Taking raw
+        # Request also lets the app-wide api_token dependency run before form parsing.
         declared_len = (request.headers.get("content-length") or "").strip()
         if not declared_len:
             raise HTTPException(status_code=411, detail="a multipart upload needs a Content-Length")
         if not (declared_len.isascii() and declared_len.isdigit()):
             raise HTTPException(status_code=400, detail="Content-Length is not a number")
         max_total = max(max_upload, min(max_upload * _UPLOAD_MAX_FILES, _UPLOAD_MAX_TOTAL_BYTES))
-        if int(declared_len) > max_total + _MULTIPART_OVERHEAD:
-            raise HTTPException(status_code=413, detail=f"upload is larger than {max_total} bytes")
+        aggregate_cap = max_total + _MULTIPART_OVERHEAD
+        if int(declared_len) > aggregate_cap:
+            raise HTTPException(
+                status_code=413,
+                detail=f"upload body is larger than {aggregate_cap} bytes",
+            )
+        root = _root_or_400(default_source, "source", declared.SCAN_ROOT.name)
 
         async with request.form(max_files=_UPLOAD_MAX_FILES) as form:
-            raw_folder = form.get("folder")
-            if not isinstance(raw_folder, str):
+            folder = form.get("folder")
+            if not isinstance(folder, str):
                 raise HTTPException(status_code=422, detail="missing folder")
             files = [v for v in form.getlist("files") if hasattr(v, "read")]
             if not files:
                 raise HTTPException(status_code=422, detail="missing files")
 
-            target = _resolve_within(root, raw_folder)
+            target = _resolve_within(root, folder)
             rel = target.relative_to(root.resolve()).as_posix()
             rel = "" if rel == "." else rel
             await asyncio.to_thread(target.mkdir, parents=True, exist_ok=True)
-
             # Refused before anything is saved when the parser already knows a file is over the cap;
             # read_upload below is the guard for any it doesn't.
             for item in files:

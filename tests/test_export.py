@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from argus_curator import export as export_mod
+from argus_curator import export_io as export_io_mod
 from argus_curator import scan_folder
 from argus_curator.export import export_selection
 from argus_curator.export_io import MoveConflict, plan_dest_paths, refuse_replacing, transfer_one, write_text_atomically
@@ -285,6 +286,43 @@ def test_a_missing_source_is_a_move_conflict_not_file_not_found(tmp_path: Path) 
         refuse_replacing(src, dst)
     assert caught.value.kept == dst
     assert dst.read_bytes() == b"only copy"
+
+
+def test_a_destination_that_vanishes_before_lstat_is_a_move_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src, dst = tmp_path / "src.png", tmp_path / "out" / "x.png"
+    src.write_bytes(b"source")
+    dst.parent.mkdir()
+    dst.write_bytes(b"destination")
+
+    real_lstat = export_io_mod.os.lstat
+
+    def vanish_on_destination(path: Path) -> os.stat_result:
+        if path == dst:
+            dst.unlink()
+            return real_lstat(path)
+        return real_lstat(path)
+
+    monkeypatch.setattr(export_io_mod.os, "lstat", vanish_on_destination)
+    with pytest.raises(MoveConflict) as caught:
+        refuse_replacing(src, dst)
+    assert caught.value.kept == dst
+
+
+def test_comparison_io_error_is_a_move_conflict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src, dst = tmp_path / "src.png", tmp_path / "out" / "x.png"
+    src.write_bytes(b"source")
+    dst.parent.mkdir()
+    dst.write_bytes(b"destination")
+
+    def deny_comparison(*args: object, **kwargs: object) -> bool:
+        raise PermissionError("comparison denied")
+
+    monkeypatch.setattr(export_io_mod.filecmp, "cmp", deny_comparison)
+    with pytest.raises(MoveConflict) as caught:
+        refuse_replacing(src, dst)
+    assert caught.value.kept == dst
 
 
 def test_a_source_that_vanishes_before_the_move_is_reported_as_a_conflict(
@@ -665,3 +703,25 @@ def test_an_atomic_write_syncs_the_data_before_the_rename_and_the_directory_afte
     write_text_atomically(target, "new")
     assert events == ["file", "rename", "dir"]
     assert target.read_text(encoding="utf-8") == "new"
+
+
+def test_refuse_replacing_text_rejects_a_symlink_at_destination(tmp_path: Path) -> None:
+    from argus_curator.export_io import MoveConflict, refuse_replacing_text
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("precious", encoding="utf-8")
+    dst = tmp_path / "out" / "photo.json"
+    dst.parent.mkdir()
+    dst.symlink_to(outside)
+
+    with pytest.raises(MoveConflict) as exc_info:
+        refuse_replacing_text("precious", dst)
+    assert exc_info.value.kept == dst
+    assert outside.read_text(encoding="utf-8") == "precious"
+
+    # A dangling symlink at dst must also be refused.
+    dangling = tmp_path / "out" / "dangling.json"
+    dangling.symlink_to(tmp_path / "missing.txt")
+    with pytest.raises(MoveConflict) as exc_info:
+        refuse_replacing_text("new", dangling)
+    assert exc_info.value.kept == dangling

@@ -2974,3 +2974,72 @@ def test_a_symlink_loop_does_not_make_an_unparseable_scan_block_everything(tmp_p
     loop.symlink_to(loop)
     raw = json.dumps({"folder": str(tmp_path), "results": [{"rel_path": "loop.png"}]})
     assert _MinorBlockList._named_paths(raw) == frozenset({loop})
+
+
+async def test_non_streaming_scan_keeps_slot_held_until_worker_thread_finishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancelling the POST /scan/folder coroutine must not release the single-scan slot while the worker runs."""
+    import asyncio
+    import threading
+
+    import httpx
+
+    from argus_curator import scanner
+    from argus_curator.models import FaceConfig, ScanConfig, ScanSummary, TargetProfile
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_scan(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        started.set()
+        release.wait(timeout=5)
+        return ScanSummary(
+            scan_id=kwargs.get("scan_id", "s"),
+            folder=str(tmp_path / "src"),
+            target_profile=TargetProfile(),
+            config=ScanConfig(),
+            faces_config=FaceConfig(enabled=False),
+            total=0,
+            passed=0,
+            rejected=0,
+            duplicates=0,
+            similar_clusters=0,
+            results=[],
+        )
+
+    monkeypatch.setattr(scanner, "scan_folder", slow_scan)
+    src = tmp_path / "src"
+    src.mkdir()
+    app = create_app(open_without_token=True, cache_dir=str(tmp_path / "cache"), source_root=str(src))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+        req_task = asyncio.create_task(client.post("/scan/folder", json={"folder": "", "faces": {"enabled": False}}))
+        for _ in range(100):
+            if started.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert started.is_set()
+
+        # Cancel the HTTP request coroutine while the worker thread is still blocked in slow_scan.
+        req_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await req_task
+
+        try:
+            # The worker thread is still running, so the scan slot MUST still be held.
+            scans = await client.get("/scans")
+            assert scans.status_code == 200
+            assert scans.json()["active"] is not None
+
+            second = await client.post("/scan/folder", json={"folder": "", "faces": {"enabled": False}})
+            assert second.status_code == 409
+        finally:
+            release.set()
+
+        # Once the worker thread finishes, the slot is released.
+        for _ in range(100):
+            if (await client.get("/scans")).json()["active"] is None:
+                break
+            await asyncio.sleep(0.01)
+        assert (await client.get("/scans")).json()["active"] is None
