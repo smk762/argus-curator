@@ -1323,6 +1323,16 @@ def create_app(
             raise HTTPException(status_code=400, detail="unsupported image type")
         return target
 
+    def _image_entry(path: str, scan_id: str, root: Path) -> Path:
+        """The directory entry *path* names, checked as :func:`_image_file` does but not followed.
+
+        For delete: a row that is a symlink stands for the link, and the file it
+        points to has a row of its own.
+        """
+        _image_file(path, scan_id, root)
+        named = Path(path)
+        return _resolve_within(root, str(named.parent)) / named.name
+
     def _require_consent_record_of(summary: ScanSummary, req: ExportRequest) -> None:
         """A consented set re-reads the scan's record: it must still resolve under the scan's folder.
 
@@ -1451,7 +1461,8 @@ def create_app(
         One path or a batch. With *allow_delete*, any image in the scan;
         without it, only an image MiVOLO reads as under 18 with an exposed
         score, which a server must always be able to remove. If any path is
-        refused, nothing is deleted. A scan that is still running is refused too,
+        refused, nothing is deleted. A symlink's row deletes the link, never the
+        file it points to. A scan that is still running is refused too,
         because its next save would put the rows back.
         """
         paths = req.targets()
@@ -1479,7 +1490,7 @@ def create_app(
             )
 
         # The scan is loaded once; every path resolves against its root.
-        targets = [(path, _image_file(path, scan_id, root)) for path in paths]
+        targets = [(path, _image_entry(path, scan_id, root)) for path in paths]
         # Files removed before a failure are gone from disk, so the cache drops
         # their rows too, even when a later unlink fails.
         gone: list[str] = []
