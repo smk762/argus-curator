@@ -193,7 +193,8 @@ def _move_file(src: Path, dst: Path) -> None:
     part of the file there, which every retry then refused to replace.
     """
     try:
-        os.rename(src, dst)
+        # Not os.rename: on Windows that refuses a dst that exists, on another volume too, so never says EXDEV.
+        os.replace(src, dst)
         return
     except OSError as exc:
         if exc.errno != errno.EXDEV:

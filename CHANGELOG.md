@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Windows, a move onto a file with the same bytes replaces it instead of failing.
 - `POST /scan/{id}/delete` on a symlink's row deletes the link, not the file it points to. An under-18 verdict on the
   link's row stays with that file, as `carried_verdict` on its rows.
 - A save of a scan still being written when the scan is deleted or purged no longer brings it back, and an older save no

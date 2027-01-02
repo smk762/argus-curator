@@ -724,10 +724,14 @@ def test_a_move_across_filesystems_never_writes_through_a_stale_link(
     dst.parent.mkdir()
     dst.symlink_to(other)  # an earlier symlink export's
 
-    def cross_device(a: object, b: object) -> None:
-        raise OSError(errno.EXDEV, "Invalid cross-device link")
+    real_replace = os.replace
 
-    monkeypatch.setattr(os, "rename", cross_device)
+    def cross_device(a: object, b: object) -> None:
+        if a == src:
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        real_replace(a, b)
+
+    monkeypatch.setattr(os, "replace", cross_device)
     export_io.transfer_one(src, dst, "move")
     assert other.read_bytes() == b"another original"
     assert not dst.is_symlink() and dst.read_bytes() == b"the moved image"
@@ -755,14 +759,14 @@ def test_copy_mode_resolves_source_link_pointing_through_dst_before_unlinking(tm
 def test_move_does_not_fall_back_to_copy_on_non_exdev_rename_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_move_file only falls back to copy+replace on EXDEV; non-EXDEV rename errors raise without copying."""
+    """_move_file only falls back to copy+replace on EXDEV; non-EXDEV errors raise without copying."""
     import shutil
 
     src = tmp_path / "src" / "photo.png"
     src.parent.mkdir()
     src.write_bytes(b"the moved image")
     dst = tmp_path / "out" / "photo.png"
-    dst.mkdir(parents=True)  # directory at dst makes os.rename raise EISDIR
+    dst.mkdir(parents=True)  # directory at dst makes os.replace raise EISDIR
 
     copied: list[tuple[object, object]] = []
     real_copy2 = shutil.copy2
@@ -790,14 +794,18 @@ def test_a_move_that_dies_across_filesystems_can_be_tried_again(
     src, dst = tmp_path / name, tmp_path / "out" / name
     src.write_bytes(b"the moved image")
 
+    real_replace = os.replace
+
     def cross_device(a: object, b: object) -> None:
-        raise OSError(errno.EXDEV, "Invalid cross-device link")
+        if a == src:
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        real_replace(a, b)
 
     def full_disk(a: object, b: object, **kwargs: object) -> None:
         Path(str(b)).write_bytes(b"the mo")
         raise OSError(errno.ENOSPC, "No space left on device")
 
-    monkeypatch.setattr(os, "rename", cross_device)
+    monkeypatch.setattr(os, "replace", cross_device)
     with monkeypatch.context() as full:
         full.setattr(shutil, "copy2", full_disk)
         with pytest.raises(OSError, match="No space left"):
@@ -806,6 +814,27 @@ def test_a_move_that_dies_across_filesystems_can_be_tried_again(
     export_io.transfer_one(src, dst, "move")
     assert dst.read_bytes() == b"the moved image" and not src.exists()
     assert list(dst.parent.iterdir()) == [dst]
+
+
+def test_a_move_replaces_its_own_bytes_where_rename_refuses_to(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows' os.rename raises for any dst that exists; only os.replace replaces one there."""
+    import errno
+    import os
+
+    real_rename = os.rename
+
+    def windows_rename(a: object, b: object) -> None:
+        if os.path.lexists(b):  # type: ignore[arg-type]
+            raise FileExistsError(errno.EEXIST, "Cannot create a file when that file already exists")
+        real_rename(a, b)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "rename", windows_rename)
+    src, dst = tmp_path / "photo.png", tmp_path / "out" / "photo.png"
+    dst.parent.mkdir()
+    for path in (src, dst):
+        path.write_bytes(b"the image")
+    export_io.transfer_one(src, dst, "move")
+    assert dst.read_bytes() == b"the image" and not src.exists()
 
 
 def test_a_manifest_row_that_raises_leaves_the_last_manifest_whole(tmp_path: Path) -> None:
