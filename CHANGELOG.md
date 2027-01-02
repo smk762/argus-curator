@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   
 ### Changed
 
+- `GET /thumb` renders four thumbnails at a time and the rest wait, so a burst of requests can't take every core. It
+  sends an `ETag`, and answers 304 without decoding the image when the browser already has that thumbnail.
 - The wire schema states two rules the server already keeps: a `ConsentCheck` has a `reason` exactly when it is not
   `eligible`, and an `ExportRequest` with `speech` names its source (`corpus` and `license`, or `consent_record` and
   `consent_delivery`).
