@@ -1323,6 +1323,16 @@ def create_app(
             raise HTTPException(status_code=400, detail="unsupported image type")
         return target
 
+    def _image_entry(path: str, scan_id: str, root: Path) -> Path:
+        """The directory entry *path* names, checked as :func:`_image_file` does but not followed.
+
+        For delete: a row that is a symlink stands for the link, and the file it
+        points to has a row of its own.
+        """
+        _image_file(path, scan_id, root)
+        named = Path(path)
+        return _resolve_within(root, str(named.parent)) / named.name
+
     def _require_consent_record_of(summary: ScanSummary, req: ExportRequest) -> None:
         """A consented set re-reads the scan's record: it must still resolve under the scan's folder.
 
@@ -1451,7 +1461,9 @@ def create_app(
         One path or a batch. With *allow_delete*, any image in the scan;
         without it, only an image MiVOLO reads as under 18 with an exposed
         score, which a server must always be able to remove. If any path is
-        refused, nothing is deleted. A scan that is still running is refused too,
+        refused, nothing is deleted. A symlink's row deletes the link, never the
+        file it points to, and an under-18 verdict on it stays with that file
+        (:func:`scanner.carry_withheld`). A scan that is still running is refused too,
         because its next save would put the rows back.
         """
         paths = req.targets()
@@ -1479,10 +1491,33 @@ def create_app(
             )
 
         # The scan is loaded once; every path resolves against its root.
-        targets = [(path, _image_file(path, scan_id, root)) for path in paths]
+        targets = [(path, _image_entry(path, scan_id, root)) for path in paths]
         # Files removed before a failure are gone from disk, so the cache drops
         # their rows too, even when a later unlink fails.
         gone: list[str] = []
+
+        # "frame" is the wider rule: a row it passes has no verdict to carry.
+        withheld = [(path, target) for path, target in targets if minor_withheld(by_path[path], "frame")]
+
+        def _carry_verdicts() -> None:
+            # A link's row can be what withholds the file it points to, and that file stays. Its verdict is
+            # on disk before the link goes, so a failure in between leaves the file withheld.
+            with cache_lock:
+                current = store.load(scan_id)
+                if current is None:
+                    raise HTTPException(status_code=404, detail=f"unknown scan_id: {scan_id}")
+                changed = [scanner.carry_withheld(current, path, target, root) for path, target in withheld]
+                if any(changed) and store.save(current) is None:
+                    raise HTTPException(status_code=409, detail="the scan changed meanwhile; nothing was deleted")
+
+        try:
+            if withheld:
+                await asyncio.to_thread(_carry_verdicts)
+        except (OSError, ValueError) as exc:
+            logger.warning("delete_verdict_not_carried", scan_id=scan_id, error=str(exc))
+            raise HTTPException(
+                status_code=409, detail="could not keep a link's under-18 verdict with its file; nothing was deleted"
+            ) from exc
 
         def _unlink() -> None:
             for path, target in targets:
