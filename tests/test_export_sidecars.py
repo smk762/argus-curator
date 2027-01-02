@@ -847,3 +847,50 @@ def test_the_report_replaces_a_symlink_instead_of_truncating_its_target(tmp_path
     assert victim.read_text() == "keep me"
     assert report.is_file() and not report.is_symlink()
     assert "a.png" in report.read_text(encoding="utf-8")
+
+
+def test_pseudonymised_rejects_non_dict_sidecar_and_scrubs_nested_provenance(tmp_path: Path) -> None:
+    """Non-dict JSON sidecars must fail closed, and nested provenance keys must be scrubbed."""
+    from argus_cortex.provenance import Provenance
+
+    list_sidecar = tmp_path / "list.json"
+    list_sidecar.write_text('[{"provenance": {"kind": "consented", "source": "s", "subject": "Real Name"}}]')
+    with pytest.raises(ValueError, match="object"):
+        export_mod._pseudonymised(list_sidecar, None)
+
+    nested = tmp_path / "nested.json"
+    nested.write_text('{"meta": {"provenance": {"kind": "consented", "source": "s", "subject": "Real Name"}}}')
+    with pytest.raises(ValueError, match="consent hold"):
+        export_mod._pseudonymised(nested, None)
+
+    pseudo = Provenance(
+        kind="consented",
+        source="s",
+        license="CC-BY-4.0",
+        subject="consent:" + "a" * 64,
+        release_sha256="a" * 64,
+    )
+    scrubbed = export_mod._pseudonymised(nested, pseudo)
+    assert "Real Name" not in scrubbed
+    assert "consent:" + "a" * 64 in scrubbed
+
+
+def test_move_mode_refuses_when_destination_sidecar_is_a_symlink(tmp_path: Path) -> None:
+    """A symlink at a destination sidecar path must trigger a MoveConflict in move mode."""
+    img = _image(tmp_path / "src" / "photo.png")
+    Path(img.abs_path).with_suffix(".txt").write_text("new caption")
+    foreign = tmp_path / "foreign.txt"
+    foreign.write_text("other image caption")
+    dest = tmp_path / "out"
+    dest.mkdir()
+    (dest / "photo.txt").symlink_to(foreign)
+
+    result = export_selection(
+        _summary(tmp_path, [img]),
+        ExportRequest(scan_id="s", dest=str(dest), mode="move", min_score=0.0, carry_sidecars=True),
+    )
+    assert result.copied == 0 and result.skipped == 1
+    assert len(result.conflicts) == 1
+    assert result.conflicts[0].source == "photo.png"
+    assert Path(img.abs_path).exists()
+    assert foreign.read_text() == "other image caption"
