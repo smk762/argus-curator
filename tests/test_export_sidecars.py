@@ -816,6 +816,83 @@ def test_a_move_that_dies_across_filesystems_can_be_tried_again(
     assert list(dst.parent.iterdir()) == [dst]
 
 
+def _stuck_across_filesystems(monkeypatch: pytest.MonkeyPatch, src: Path) -> None:
+    """*src* is on another filesystem (EXDEV), in a folder that lets nothing be removed from it."""
+    import errno
+    import os
+
+    real = {"rename": os.rename, "replace": os.replace}
+    real_unlink = Path.unlink
+
+    def cross_device(name: str):  # noqa: ANN202
+        def move(a: object, b: object) -> None:
+            if a == src:
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            real[name](a, b)
+
+        return move
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if self == src:
+            raise PermissionError(errno.EACCES, "Permission denied")
+        real_unlink(self, missing_ok=missing_ok)
+
+    for name in real:
+        monkeypatch.setattr(os, name, cross_device(name))
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+
+@pytest.mark.parametrize("there_before", [False, True])
+def test_a_move_whose_source_cannot_be_removed_leaves_nothing_new(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, there_before: bool
+) -> None:
+    src, dst = tmp_path / "photo.png", tmp_path / "out" / "photo.png"
+    src.write_bytes(b"the image")
+    dst.parent.mkdir()
+    if there_before:  # an earlier export's copy, which this move did not make
+        dst.write_bytes(b"the image")
+    with monkeypatch.context() as stuck:
+        _stuck_across_filesystems(stuck, src)
+        with pytest.raises(PermissionError):
+            export_io.transfer_one(src, dst, "move")
+    assert src.read_bytes() == b"the image"
+    assert list(dst.parent.iterdir()) == ([dst] if there_before else [])
+    export_io.transfer_one(src, dst, "move")
+    assert dst.read_bytes() == b"the image" and not src.exists()
+
+
+def test_a_link_whose_source_cannot_be_removed_leaves_nothing_new(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "real.png").write_bytes(b"the image")
+    src, dst = tmp_path / "link.png", tmp_path / "out" / "link.png"
+    src.symlink_to("real.png")
+    _stuck_across_filesystems(monkeypatch, src)
+    with pytest.raises(PermissionError):
+        export_io.transfer_one(src, dst, "move")
+    assert src.is_symlink() and list(dst.parent.iterdir()) == []
+
+
+def test_a_move_whose_source_is_gone_after_a_failed_unlink_has_succeeded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A network mount can remove the file and still report an error."""
+    import errno
+    import os
+
+    src, dst = tmp_path / "photo.png", tmp_path / "out" / "photo.png"
+    src.write_bytes(b"the image")
+    _stuck_across_filesystems(monkeypatch, src)
+
+    def gone_but_failed(self: Path, missing_ok: bool = False) -> None:
+        os.unlink(self)
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(Path, "unlink", gone_but_failed)
+    export_io.transfer_one(src, dst, "move")
+    assert dst.read_bytes() == b"the image" and not src.exists()
+
+
 def test_a_move_replaces_its_own_bytes_where_rename_refuses_to(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Windows' os.rename raises for any dst that exists; only os.replace replaces one there."""
     import errno

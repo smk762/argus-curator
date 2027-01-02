@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A move across filesystems whose source can't be removed (a read-only folder) takes its copy back. It was counted as
+  skipped with the copy left at the destination, for a speech clip without its transcript.
 - On Windows, a move onto a file with the same bytes replaces it instead of failing.
 - `POST /scan/{id}/delete` on a symlink's row deletes the link, not the file it points to. An under-18 verdict on the
   link's row stays with that file, as `carried_verdict` on its rows.

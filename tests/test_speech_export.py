@@ -686,6 +686,40 @@ def test_a_failed_transfer_keeps_the_transcript_an_earlier_export_left(
     assert sorted(p.name for p in (out / "clips").iterdir() if p.name.startswith(".")) == []
 
 
+def test_a_move_whose_source_clip_cannot_be_removed_leaves_no_clip_without_its_transcript(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Across filesystems a move copies first; a read-only source folder then keeps the clip where it is."""
+    import errno
+
+    summary = _scan(_corpus(tmp_path / "src", SPEAKERS[:1]))
+    out = tmp_path / "out"
+    sources = {Path(c.abs_path) for c in summary.clips}
+    real = {"rename": os.rename, "replace": os.replace}
+    real_unlink = Path.unlink
+
+    def cross_device(name: str):  # noqa: ANN202
+        def move(a: object, b: object) -> None:
+            if a in sources:
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            real[name](a, b)  # type: ignore[arg-type]
+
+        return move
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if self in sources:
+            raise PermissionError(errno.EACCES, "Permission denied")
+        real_unlink(self, missing_ok=missing_ok)
+
+    for name in real:
+        monkeypatch.setattr(os, name, cross_device(name))
+    monkeypatch.setattr(Path, "unlink", unlink)
+    result = _export(summary, out, mode="move")
+    assert (result.copied, result.skipped) == (0, CLIPS_PER_SPEAKER)
+    assert all(src.is_file() for src in sources)
+    assert [p.name for p in out.rglob("*") if p.suffix in (".wav", ".txt")] == []
+
+
 def test_a_backup_cleanup_failure_after_the_transfer_keeps_the_clip_exported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
