@@ -2524,8 +2524,30 @@ def _adjust_wire_schema(schema: dict) -> dict:
     """
     defs = schema.get("$defs", {})
     prov = defs.get("Provenance")
-    if isinstance(prov, dict) and isinstance(prov.get("required"), list):
-        prov["required"] = [name for name in prov["required"] if name not in {"cleared", "demo_ready"}]
+    if isinstance(prov, dict):
+        if isinstance(prov.get("required"), list):
+            prov["required"] = [name for name in prov["required"] if name not in {"cleared", "demo_ready"}]
+        props = prov.get("properties")
+        if isinstance(props, dict) and "license" in props and "licence" not in props:
+            props["licence"] = {"default": "", "title": "Licence", "type": "string"}
+    split = defs.get("SplitConfig")
+    if isinstance(split, dict):
+        split["oneOf"] = [
+            {
+                "required": ["held_out"],
+                "properties": {
+                    "held_out": {"type": "integer"},
+                    "held_out_fraction": {"type": "null"},
+                },
+            },
+            {
+                "required": ["held_out_fraction"],
+                "properties": {
+                    "held_out": {"type": "null"},
+                    "held_out_fraction": {"type": "number"},
+                },
+            },
+        ]
     for model_name in ("ScanRequest", "ScanSummary"):
         model = defs.get(model_name)
         if not isinstance(model, dict):
