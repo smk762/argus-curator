@@ -15,9 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Selection and export, over HTTP and from the CLI, use the same under-18 block as image viewing: a file `GET /image`
   refuses is not kept or exported, with the keep reason `minor-exposed` or `minor-unchecked`. As for viewing, a saved
   scan that can't be read holds back every file until it is fixed or deleted. No wire change.
+- An unreadable scan store holds everything back, for viewing, selection and export.
   
 ### Changed
 
+- A file another saved scan withholds is taken out after the cap and the split, and nothing takes its place. A scan
+  saved between the `train` and the `held_out` export no longer moves other images from one part to the other. A part
+  whose images are all withheld is a 400.
+- An export is refused (409, CLI status 2) when a saved scan that can't be read holds back all there was to export. It
+  names the scan, and what is at the destination stays as it was.
+- The CLI names the saved scan behind each held-back image, and its `--csv` report says what the export did.
+- `export_selection()` says how to pass a scan store when the default one can't be opened.
 - Needs argus-cortex 0.28 (`>=0.28.0,<0.29`).
 - The `Host` check is argus-cortex's `HostGuard` in place of curator's own copy. The same hosts are answered, except that
   a `Host` with userinfo, a path or a bad port (`name@localhost`) is now refused.

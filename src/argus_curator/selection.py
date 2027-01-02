@@ -787,7 +787,23 @@ def _face_source_exclusion(
     return None
 
 
-def hard_exclusion(result: ImageResult, withheld: WithheldReason | None = None) -> str | None:
+@dataclass(frozen=True)
+class Held:
+    """Why a file is withheld (``WithheldFiles``), and the saved scan that says so."""
+
+    reason: WithheldReason
+    # The scan_id, which is its file's stem in the scan store; "" when the store itself cannot be read.
+    scan: str
+    # False when that scan (or the store) could not be read, so it holds back what it may name.
+    readable: bool = True
+
+    @property
+    def rank(self) -> int:
+        """Which of several verdicts is given, lowest first: an exposure, a failed check, an unreadable scan."""
+        return 0 if self.reason == "minor-exposed" else 1 if self.readable else 2
+
+
+def hard_exclusion(result: ImageResult, withheld: Held | None = None) -> str | None:
     """Why no request can keep *result* (a named selection included), or ``None``.
 
     An under-18 age with a reported exposed score first (under the configured
@@ -800,12 +816,31 @@ def hard_exclusion(result: ImageResult, withheld: WithheldReason | None = None) 
     *withheld* is the verdict on the row's file (``WithheldFiles.rows``), which
     counts beside the row's own.
     """
-    minor = minor_withheld_reason(result)
-    if "minor-exposed" in (minor, withheld):
+    minor, other = minor_withheld_reason(result), withheld.reason if withheld is not None else None
+    if "minor-exposed" in (minor, other):
         return "minor-exposed"
     if not result.passed:
         return result.reject_reason or "rejected"
-    return minor or withheld
+    return minor or other
+
+
+def hold_back(
+    results: list[ImageResult], keep_reason: dict[str, str], withheld: Mapping[str, Held] | None
+) -> dict[str, Held]:
+    """Take the rows whose file is withheld out of a finished selection, and say why in *keep_reason*.
+
+    Returns the ones the selection had kept. It runs after the cap and the
+    split, so a verdict that comes or goes between two requests never moves
+    another image: into a place under the cap, or into the other part.
+    """
+    dropped: dict[str, Held] = {}
+    for r in results if withheld else ():
+        if (held := withheld.get(r.rel_path)) is None:  # type: ignore[union-attr]
+            continue
+        if keep_reason[r.rel_path] == "":
+            dropped[r.rel_path] = held
+        keep_reason[r.rel_path] = hard_exclusion(r, held) or held.reason
+    return dropped
 
 
 # Group keys a split can keep together (models.SplitGroup). A key of None makes
@@ -829,6 +864,8 @@ class SelectionPlan:
     chosen: list[ImageResult]
     keep_reason: dict[str, str]
     split: dict[str, SplitPart] = field(default_factory=dict)
+    # Rows the filter, cap and split had kept, left out because their file is withheld.
+    dropped: dict[str, Held] = field(default_factory=dict)
 
 
 def plan_selection(
@@ -840,7 +877,7 @@ def plan_selection(
     embeddings: Mapping[str, Any] | None = None,
     gate: FaceSourceGate | None = None,
     references: Collection[str] | None = None,
-    withheld: Mapping[str, WithheldReason] | None = None,
+    withheld: Mapping[str, Held] | None = None,
 ) -> SelectionPlan:
     """The filter, cap, ranking and split for *req*: the one path select and export share.
 
@@ -851,8 +888,9 @@ def plan_selection(
     (required with ``face_source.consent``). *references* are the scan's
     reference images (:func:`scan_references`, required with
     ``req.exclude_references``). *withheld* is the verdict on each row's file
-    (``WithheldFiles.rows``). Raises :class:`SplitError` when ``req.split``
-    cannot be made.
+    (``WithheldFiles.rows``), applied last (:func:`hold_back`). Raises
+    :class:`SplitError` when ``req.split`` cannot be made, or withheld files
+    leave a part empty.
     """
     chosen, keep_reason = decide_selection(
         results,
@@ -862,14 +900,22 @@ def plan_selection(
         embeddings=embeddings,
         gate=gate,
         references=references,
-        withheld=withheld,
     )
     split: dict[str, SplitPart] = {}
     if req.split is not None:
         key = SPLIT_GROUP_KEYS[req.split.group_by]
         parts = split_held_out([key(r) for r in chosen], req.split)
         split = {r.rel_path: part for r, part in zip(chosen, parts, strict=True)}
-    return SelectionPlan(chosen=chosen, keep_reason=keep_reason, split=split)
+    dropped = hold_back(results, keep_reason, withheld)
+    if dropped:
+        chosen = [r for r in chosen if r.rel_path not in dropped]
+        left = {rel: part for rel, part in split.items() if rel not in dropped}
+        # One an unreadable scan empties is not the split's fault: export refuses it by that scan's name.
+        for part in set(split.values()) - set(left.values()):
+            if all(held.readable for rel, held in dropped.items() if split[rel] == part):
+                raise SplitError(f"every image of the {part} part is withheld by the under-18 rule")
+        split = left
+    return SelectionPlan(chosen=chosen, keep_reason=keep_reason, split=split, dropped=dropped)
 
 
 def decide_selection(
@@ -881,7 +927,6 @@ def decide_selection(
     embeddings: Mapping[str, Any] | None = None,
     gate: FaceSourceGate | None = None,
     references: Collection[str] | None = None,
-    withheld: Mapping[str, WithheldReason] | None = None,
 ) -> tuple[list[ImageResult], dict[str, str]]:
     """Return ``(selected_results, keep_reason_by_rel)`` for an export request.
 
@@ -891,14 +936,14 @@ def decide_selection(
     by ``req.diversity_weight`` or else *diversity_weight*).
 
     An under-18 face with a reported exposed score is rejected first, whatever
-    the request asked to keep; *withheld* (``WithheldFiles.rows``) adds what the
-    other rows of the same file say. Any rejected image comes next: it is never kept,
+    the request asked to keep. Any rejected image comes next: it is never kept,
     and its keep reason is its own ``reject_reason`` (``prefilter:nsfw`` and so on).
 
     With ``req.face_source`` the preset runs next (*set_age* is the scan's, for
     its adult check), then ``req.max_likeness_distance`` (#191). The selection
     always comes back ranked best first by :func:`rank_key` under
-    ``req.rank``. Use :func:`plan_selection` for the split too.
+    ``req.rank``. Use :func:`plan_selection` for the split too, and for what the
+    other saved scans withhold.
     A consented set (``face_source.consent``) needs *gate*, the record as
     re-checked now; without it this raises ``ValueError`` rather than trust the scan.
     ``req.exclude_references`` likewise needs *references* (:func:`scan_references`),
@@ -925,7 +970,7 @@ def decide_selection(
 
     eligible: list[ImageResult] = []
     for r in results:
-        if (hard := hard_exclusion(r, withheld.get(r.rel_path) if withheld else None)) is not None:
+        if (hard := hard_exclusion(r)) is not None:
             keep_reason[r.rel_path] = hard
         elif r.rel_path in reference_set:
             keep_reason[r.rel_path] = "reference"

@@ -103,13 +103,13 @@ from argus_curator.selection import (
     SplitError,
     minor_exposed,
     minor_exposed_mode,
-    minor_withheld,  # noqa: F401  (#382's delete route reads it)
+    minor_withheld,
     plan_selection,
     scan_references,
     selection_problem,
 )
 from argus_curator.store import ScanStore
-from argus_curator.withheld import WithheldFiles
+from argus_curator.withheld import ScansUnreadable, WithheldFiles
 
 logger = structlog.get_logger()
 
@@ -1473,7 +1473,7 @@ def create_app(
         box = next((r.crop for r in summary.results if r.rel_path == canonical), None) if summary else None
         # An under-18 frame, exposed or with a failed nudity check, is blurred here, not
         # only by the viewer, so the bytes /thumb sends are never the unblurred frame.
-        blur = await asyncio.to_thread(withheld.reason, target) is not None
+        blur = await asyncio.to_thread(withheld.held, target) is not None
 
         def _render() -> bytes:
             with Image.open(target) as img:
@@ -1507,7 +1507,7 @@ def create_app(
         target = _image_file(path, scan_id)
         # Decided from the resolved file against every cached scan, so neither
         # another spelling of the path nor omitting scan_id gets around it.
-        if await asyncio.to_thread(withheld.reason, target) is not None:
+        if await asyncio.to_thread(withheld.held, target) is not None:
             raise HTTPException(status_code=403, detail="This image stays blurred.")
         return FileResponse(target, media_type=_IMAGE_TYPES[target.suffix.lower()])
 
@@ -1708,6 +1708,8 @@ def create_app(
             raise HTTPException(status_code=400, detail=f"split refused: {exc}") from None
         except ConsentRefused as exc:  # so is this
             raise HTTPException(status_code=400, detail=f"consent refused: {exc}") from None
+        except ScansUnreadable as exc:  # and this
+            raise HTTPException(status_code=409, detail=f"export refused: {exc}") from None
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"export failed: {exc}") from exc
 
