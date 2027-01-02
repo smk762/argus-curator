@@ -255,3 +255,25 @@ def test_the_overlap_rule_does_not_apply_a_verdict_only_frame_gives() -> None:
 
     row = ImageResult(rel_path="a.png", abs_path="/a.png", carried_verdict=CarriedVerdict(exposed=["frame"]))
     assert minor_withheld(row, "frame") and not minor_withheld(row, "overlap")
+
+
+def test_a_carried_verdict_holds_for_select_and_export_from_every_scan(site: Site) -> None:
+    """Deleting a link's row leaves the file withheld for the scan it was in, another scan, and a rescan."""
+    (site.root.parent / "out").mkdir()
+    site.link("link.png")
+    site.scan(differs="age")
+    flagged = site.scan_id
+    site.no_age = {"original.png", "link.png"}
+    site.scan()
+    clean = site.scan_id
+    site.scan_id = flagged
+    assert site.delete("link.png").status_code == 200
+    site.scan()
+    assert site.original.exists() and site.image() == 403
+    for scan_id in (flagged, clean, site.scan_id):
+        rows = site.client.post(f"/scan/{scan_id}/select", json={"min_score": 0.0}).json()["rows"]
+        assert {r["rel_path"]: r["keep_reason"] for r in rows}["original.png"] == "minor-exposed"
+        for body in ({}, {"selection": ["original.png"]}):
+            request = {"scan_id": scan_id, "dest": scan_id, "min_score": 0.0, **body}
+            resp = site.client.post("/export", json=request)
+            assert resp.status_code == 200 and resp.json()["copied"] == 0

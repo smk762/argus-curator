@@ -103,7 +103,7 @@ from argus_curator.selection import (
     SplitError,
     minor_exposed,
     minor_exposed_mode,
-    minor_withheld,  # noqa: F401  (#382's delete route reads it)
+    minor_withheld,
     plan_selection,
     scan_references,
     selection_problem,

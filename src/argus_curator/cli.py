@@ -1177,9 +1177,9 @@ def scan(
             raise typer.Exit(2) from exc
         if csv_out:
             from argus_curator.export import write_report
-            from argus_curator.selection import decide_selection, scan_references
+            from argus_curator.selection import plan_selection, scan_references
 
-            selected, keep_reason = decide_selection(
+            plan = plan_selection(
                 summary.results,
                 req,
                 summary.config.diversity_weight,
@@ -1190,7 +1190,7 @@ def scan(
                 withheld=withheld.rows(summary),
             )
             exported_paths = result.exported_paths if result is not None else {}
-            write_report(summary.results, keep_reason, {r.rel_path for r in selected}, exported_paths, csv_out)
+            write_report(summary.results, plan.keep_reason, {r.rel_path for r in plan.chosen}, exported_paths, csv_out)
             typer.echo(f"CSV report written -> {csv_out}")
         if result is not None:
             verb = {"copy": "Copied", "move": "Moved", "symlink": "Symlinked"}[mode]

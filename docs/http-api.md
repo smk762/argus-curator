@@ -224,7 +224,10 @@ file is refused, the manifest already at `dest` is left alone and
 `POST /scan/{id}/select` and `POST /export` run the same selection
 (`selection.plan_selection`): the filters, then the cap, then the ranking,
 then the split. A select and an export with the same fields keep the same
-images, in the same order, in the same parts.
+images, in the same order, in the same parts. Last, a file another saved scan
+withholds ([under-18 rule](moderation.md#the-under-18-rule-minor-exposed)) is
+taken out. Its place under `max_keep` and in the split stays empty, so a scan
+saved between two requests can leave an image out but never moves another.
 
 - **`rank`** orders the kept images, best first. `"score"` (the default): the
   curation score, then the primary face's identity distance. `"identity"`: the
