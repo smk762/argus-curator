@@ -17,9 +17,11 @@ import secrets
 import shutil
 import stat
 import tempfile
+import threading
 import unicodedata
 from collections import Counter
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -36,6 +38,18 @@ ProgressFn = Callable[[dict[str, Any]], None]
 MANIFEST_NAME = "manifest.jsonl"
 REPORT_NAME = "curation_report.csv"
 RUN_STATS_NAME = "run_stats.json"
+
+# Held from a move's check of its destination until the file is there. Two exports into one
+# folder run on two server threads, and a rename replaces whatever landed since the check.
+_MOVE_LOCK = threading.RLock()
+
+
+def move_lock(mode: ExportMode) -> AbstractContextManager[object]:
+    """What an export holds around one item: under ``move`` no other move in this process runs meanwhile.
+
+    Re-entrant, so an item's checks, its sidecars and :func:`transfer_one` can share it.
+    """
+    return _MOVE_LOCK if mode == "move" else nullcontext()
 
 
 def _norm_name(name: str) -> str:
@@ -230,8 +244,14 @@ def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
     """Put *src* at *dst* by *mode*, never deleting the source it was to copy or link.
 
     ``copy`` and ``symlink`` replace a file already at *dst*. ``move`` replaces only a
-    link or a file with the same bytes (:func:`refuse_replacing`).
+    link or a file with the same bytes (:func:`refuse_replacing`), and no other move
+    lands between that check and the transfer (:func:`move_lock`).
     """
+    with move_lock(mode):
+        _transfer(src, dst, mode)
+
+
+def _transfer(src: Path, dst: Path, mode: ExportMode) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     # A source that is itself a link may be dst (dest == source folder, or a parent
     # symlink): unlinking dst would delete it. Left alone, copy2 refuses it as the

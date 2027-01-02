@@ -8,6 +8,7 @@ clip's peak level encodes (each voice is written at its own level).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from datetime import date, timedelta
@@ -718,6 +719,47 @@ def test_a_move_whose_source_clip_cannot_be_removed_leaves_no_clip_without_its_t
     assert (result.copied, result.skipped) == (0, CLIPS_PER_SPEAKER)
     assert all(src.is_file() for src in sources)
     assert [p.name for p in out.rglob("*") if p.suffix in (".wav", ".txt")] == []
+
+
+def test_two_speech_moves_to_one_name_at_once_keep_each_clip_with_its_transcript(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both read "no transcript there yet"; the one refused must not take the other's away."""
+    import threading
+
+    from argus_curator import speech_export
+
+    scans = [_scan(_corpus(tmp_path / name, [person])) for name, person in zip("ab", SPEAKERS, strict=False)]
+    for n, scan in enumerate(scans):
+        for c in scan.clips:
+            c.transcript = f"words of scan {n}"
+    out = tmp_path / "out"
+    both_ready = threading.Barrier(2)
+    real = speech_export.write_text_atomically
+
+    def write(*args: object, **kwargs: object) -> None:
+        # The move held back never comes, as it should be: then the wait just ends.
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both_ready.wait(1)
+        real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(speech_export, "write_text_atomically", write)
+    for scan in scans:  # one clip each, landing on one name
+        scan.clips = scan.clips[:1]
+        scan.clips[0].rel_path = "same.wav"
+    audio = [Path(s.clips[0].abs_path).read_bytes() for s in scans]
+    results: dict[int, object] = {}
+    threads = [
+        threading.Thread(target=lambda n=n: results.update({n: _export(scans[n], out, mode="move")})) for n in (0, 1)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    (landed,) = [n for n, result in results.items() if result.copied == 1]
+    assert (out / "same.wav").read_bytes() == audio[landed]
+    assert (out / "same.txt").read_text(encoding="utf-8") == f"words of scan {landed}\n"
+    assert Path(scans[1 - landed].clips[0].abs_path).read_bytes() == audio[1 - landed]
 
 
 def test_a_backup_cleanup_failure_after_the_transfer_keeps_the_clip_exported(

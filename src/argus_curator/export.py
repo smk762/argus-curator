@@ -32,6 +32,7 @@ from argus_curator.export_io import (
     MoveConflict,
     ProgressFn,
     _same_entry,
+    move_lock,
     plan_dest_paths,
     refuse_replacing,
     refuse_replacing_text,
@@ -882,40 +883,41 @@ def export_selection(
             skipped += 1
         else:
             dst = dest_root / dest_paths[r.rel_path]
-            try:
-                if r.crop is not None:
-                    crops.write_cropped(src, dst, r.crop)
-                    cropped += 1
+            with move_lock(req.mode):
+                try:
+                    if r.crop is not None:
+                        crops.write_cropped(src, dst, r.crop)
+                        cropped += 1
+                    else:
+                        if req.mode == "move":
+                            hold = gate.consent if gate is not None else None
+                            _refuse_split_move(src, dst, r.rel_path, req.carry_sidecars, hold)
+                        transfer_one(src, dst, req.mode)
+                    copied += 1
+                    transferred.append(r)
+                    if req.mode == "move" and moved is not None:
+                        moved.append(r.rel_path)
+                except Exception as exc:
+                    logger.warning("export_transfer_failed", rel_path=r.rel_path, error=str(exc))
+                    if isinstance(exc, MoveConflict):
+                        conflicts.append(exc.report(r.rel_path, dest_root))
+                    skipped += 1
                 else:
-                    if req.mode == "move":
+                    # Carry first, then merge: write_xmp then lands on the carried
+                    # sidecar, so under move nothing is left behind and the result
+                    # is the source's sidecar plus curator's data.
+                    if req.carry_sidecars:
                         hold = gate.consent if gate is not None else None
-                        _refuse_split_move(src, dst, r.rel_path, req.carry_sidecars, hold)
-                    transfer_one(src, dst, req.mode)
-                copied += 1
-                transferred.append(r)
-                if req.mode == "move" and moved is not None:
-                    moved.append(r.rel_path)
-            except Exception as exc:
-                logger.warning("export_transfer_failed", rel_path=r.rel_path, error=str(exc))
-                if isinstance(exc, MoveConflict):
-                    conflicts.append(exc.report(r.rel_path, dest_root))
-                skipped += 1
-            else:
-                # Carry first, then merge: write_xmp then lands on the carried
-                # sidecar, so under move nothing is left behind and the result
-                # is the source's sidecar plus curator's data.
-                if req.carry_sidecars:
-                    hold = gate.consent if gate is not None else None
-                    carried, failed = _carry_sidecars(src, dst, req.mode, r.rel_path, waiting, hold)
-                    sidecars_carried += carried
-                    sidecars_failed += failed
-                if req.write_xmp and (data := xmp_data(r, req.face_names)) is not None:
-                    try:
-                        _write_export_sidecar(src, dst, data, carried=req.carry_sidecars)
-                        xmp_written += 1
-                    except (OSError, XmpError) as exc:
-                        # The file landed; a sidecar that cannot be written does not undo that.
-                        logger.warning("xmp_write_failed", rel_path=r.rel_path, error=str(exc))
+                        carried, failed = _carry_sidecars(src, dst, req.mode, r.rel_path, waiting, hold)
+                        sidecars_carried += carried
+                        sidecars_failed += failed
+                    if req.write_xmp and (data := xmp_data(r, req.face_names)) is not None:
+                        try:
+                            _write_export_sidecar(src, dst, data, carried=req.carry_sidecars)
+                            xmp_written += 1
+                        except (OSError, XmpError) as exc:
+                            # The file landed; a sidecar that cannot be written does not undo that.
+                            logger.warning("xmp_write_failed", rel_path=r.rel_path, error=str(exc))
         if progress is not None:
             progress({"phase": "transferring", "done": i + 1, "total": total})
 

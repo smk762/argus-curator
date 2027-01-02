@@ -914,6 +914,45 @@ def test_a_move_replaces_its_own_bytes_where_rename_refuses_to(tmp_path: Path, m
     assert dst.read_bytes() == b"the image" and not src.exists()
 
 
+def test_two_moves_to_one_name_at_once_never_lose_a_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two requests exporting into one folder: each checks dst before the other's file lands there."""
+    import contextlib
+    import threading
+
+    sources = [tmp_path / name / "photo.png" for name in ("a", "b")]
+    for src in sources:
+        src.parent.mkdir()
+        src.write_bytes(src.parent.name.encode())
+    dst = tmp_path / "out" / "photo.png"
+    both_checked = threading.Barrier(2)
+    real = export_io.refuse_replacing
+
+    def check(a: Path, b: Path) -> None:
+        real(a, b)
+        # The move held back never comes, as it should be: then the wait just ends.
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both_checked.wait(1)
+
+    monkeypatch.setattr(export_io, "refuse_replacing", check)
+    refused: list[Path] = []
+
+    def move(src: Path) -> None:
+        try:
+            export_io.transfer_one(src, dst, "move")
+        except export_io.MoveConflict:
+            refused.append(src)
+
+    threads = [threading.Thread(target=move, args=(src,)) for src in sources]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    (kept,) = refused
+    (moved,) = set(sources) - {kept}
+    assert kept.read_bytes() == kept.parent.name.encode()
+    assert dst.read_bytes() == moved.parent.name.encode() and not moved.exists()
+
+
 def test_a_manifest_row_that_raises_leaves_the_last_manifest_whole(tmp_path: Path) -> None:
     imgs = [_image(tmp_path / "src" / f"{n}.png") for n in ("a", "b")]
     summary = _summary(tmp_path, imgs)
