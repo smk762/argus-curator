@@ -1166,32 +1166,51 @@ def scan(
         # to: exporting would copy every file onto itself (SameFileError per
         # image) for a report-only run, so skip it and report no exported paths.
         from argus_curator.consent import ConsentRefused, face_source_gate
-        from argus_curator.withheld import WithheldFiles
+        from argus_curator.withheld import ScansUnreadable, WithheldFiles
 
         try:
             gate = face_source_gate(req, summary)
             withheld = WithheldFiles(ScanStore())
-            result = export_selection(summary, req, withheld=withheld) if dest is not None else None
+            # As the export settled them: another scan can be saved while it runs.
+            keep_reason: dict[str, str] = {}
+            result = (
+                export_selection(summary, req, withheld=withheld, decisions=keep_reason) if dest is not None else None
+            )
         except ConsentRefused as exc:
             typer.echo(f"Error: consent refused: {exc}", err=True)
+            raise typer.Exit(2) from exc
+        except ScansUnreadable as exc:
+            typer.echo(f"Error: nothing was exported: {exc} (scans are saved in {ScanStore().cache_dir})", err=True)
             raise typer.Exit(2) from exc
         if csv_out:
             from argus_curator.export import write_report
             from argus_curator.selection import plan_selection, scan_references
 
-            plan = plan_selection(
-                summary.results,
-                req,
-                summary.config.diversity_weight,
-                set_age=summary.set_age,
-                embeddings=summary.embeddings,
-                gate=gate,
-                references=scan_references(summary),
-                withheld=withheld.rows(summary),
-            )
+            if result is None:
+                keep_reason = plan_selection(
+                    summary.results,
+                    req,
+                    summary.config.diversity_weight,
+                    set_age=summary.set_age,
+                    embeddings=summary.embeddings,
+                    gate=gate,
+                    references=scan_references(summary),
+                    withheld=withheld.rows(summary),
+                ).keep_reason
             exported_paths = result.exported_paths if result is not None else {}
-            write_report(summary.results, plan.keep_reason, {r.rel_path for r in plan.chosen}, exported_paths, csv_out)
+            write_report(
+                summary.results,
+                keep_reason,
+                {rel for rel, why in keep_reason.items() if not why},
+                exported_paths,
+                csv_out,
+            )
             typer.echo(f"CSV report written -> {csv_out}")
+        others = Counter(h.scan for h in withheld.rows(summary).values() if h.scan != summary.scan_id)
+        for scan, count in sorted(others.items()):
+            typer.echo(
+                f"Held back by another saved scan: {count} image(s), {ScanStore().cache_dir / (f'{scan}.json' if scan else '')}"
+            )
         if result is not None:
             verb = {"copy": "Copied", "move": "Moved", "symlink": "Symlinked"}[mode]
             skipped = f", {result.skipped} skipped" if result.skipped else ""

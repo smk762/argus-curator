@@ -11,21 +11,38 @@ import contextlib
 import json
 import os
 import threading
-from collections.abc import Iterator, Mapping
+from collections import Counter
+from collections.abc import Collection, Iterator, Mapping
 from pathlib import Path
+from typing import get_args
 
 import structlog
 
+from argus_curator import declared
 from argus_curator.models import ImageResult, ScanSummary, WithheldReason
-from argus_curator.selection import MinorExposedMode, minor_exposed_mode, minor_withheld_reason
-from argus_curator.store import ScanStore
+from argus_curator.selection import Held, MinorExposedMode, minor_exposed_mode, minor_withheld_reason
+from argus_curator.store import ScanStore, default_cache_dir
 
 logger = structlog.get_logger()
 
-# What a scan file that cannot be read says of a file: the rule has nothing to judge, and fails closed.
-_UNREADABLE: WithheldReason = "minor-unchecked"
+_Verdicts = Mapping[Path, Held]
 
-_Verdicts = Mapping[Path, WithheldReason]
+
+def _unreadable(scan: str) -> Held:
+    """What a scan file that cannot be read says of a file: the rule has nothing to judge, and fails closed."""
+    return Held("minor-unchecked", scan, readable=False)
+
+
+class ScansUnreadable(RuntimeError):
+    """Nothing was exported, because a saved scan (or the store they are in) cannot be read."""
+
+    @classmethod
+    def by(cls, scans: Collection[str]) -> ScansUnreadable:
+        """The refusal naming *scans* (``Held.scan``; "" is the store itself)."""
+        if "" in scans:
+            return cls("the scan store can't be read, and holds every file back until it can")
+        names = ", ".join(sorted(scans))
+        return cls(f"saved scan {names} can't be read, and holds the files back until it is fixed or deleted")
 
 
 def _row_names(folder: str | None, abs_path: str | None, rel_path: str | None) -> list[str]:
@@ -43,9 +60,22 @@ def _files_of(summary: ScanSummary, row: ImageResult) -> set[Path]:
     return files
 
 
-def _add(into: dict[Path, WithheldReason], file: Path, reason: WithheldReason) -> None:
-    if reason == "minor-exposed" or file not in into:
-        into[file] = reason
+def _first(a: Held | None, b: Held | None) -> Held | None:
+    """The verdict to give of two (``Held.rank``); *a* when they rank the same."""
+    if a is None or (b is not None and b.rank < a.rank):
+        return b
+    return a
+
+
+def open_default_store() -> ScanStore:
+    """The default scan store, for a caller that names none."""
+    try:
+        return ScanStore()
+    except OSError as exc:
+        raise ScansUnreadable(
+            f"the scan store {default_cache_dir()} can't be opened ({exc.strerror or exc}), so the under-18 rule can't "
+            f"be checked; set {declared.CACHE_DIR.name}, or pass withheld=WithheldFiles(ScanStore(path))"
+        ) from exc
 
 
 class WithheldFiles:
@@ -62,7 +92,8 @@ class WithheldFiles:
     and one that names nothing legibly (truncated, not JSON) blocks every file
     until it is fixed or deleted. ``None`` in the cache stands for that. A read
     that fails is not cached: pinning that version would block every file until
-    something else touched the scan file.
+    something else touched the scan file. An unreadable scan store holds
+    everything back.
     """
 
     def __init__(self, store: ScanStore, rule: MinorExposedMode | None = None) -> None:
@@ -71,12 +102,13 @@ class WithheldFiles:
         self._lock = threading.Lock()
         self._by_file: dict[Path, tuple[tuple[int, int, int, int, int], _Verdicts | None]] = {}
 
-    def _scan_paths(self, summary: ScanSummary) -> dict[Path, WithheldReason]:
-        blocked: dict[Path, WithheldReason] = {}
+    def _scan_paths(self, summary: ScanSummary, scan: str) -> dict[Path, Held]:
+        blocked: dict[Path, Held] = {}
+        says = {reason: Held(reason, scan) for reason in get_args(WithheldReason)}
         for r in summary.results:
             if (reason := minor_withheld_reason(r, self._rule)) is not None:
                 for file in _files_of(summary, r):
-                    _add(blocked, file, reason)
+                    blocked[file] = _first(blocked.get(file), says[reason]) or says[reason]
         return blocked
 
     @staticmethod
@@ -93,14 +125,27 @@ class WithheldFiles:
             return None
         return frozenset(blocked)
 
-    def _verdicts(self) -> Iterator[_Verdicts | None]:
-        """What each saved scan withholds, one scan at a time; ``None`` for one that withholds every file."""
+    def _verdicts(self) -> Iterator[tuple[str, _Verdicts | None]]:
+        """Each saved scan and what it withholds; ``None`` for one (or a store) that withholds every file."""
         seen: set[Path] = set()
-        for path in self._store.cache_dir.glob("*.json"):
+        try:
+            # Not glob: it takes a folder it may not list for an empty one.
+            names = [name for name in os.listdir(self._store.cache_dir) if name.endswith(".json")]
+        except FileNotFoundError:  # no store, so no saved scan
+            names = []
+        except OSError as exc:
+            logger.warning("minor_blocklist_store_unreadable", error=str(exc))
+            yield "", None
+            return
+        for path in (self._store.cache_dir / name for name in names):
             seen.add(path)
             try:
                 st = path.stat()
-            except OSError:  # removed meanwhile
+            except FileNotFoundError:  # removed meanwhile
+                continue
+            except OSError as exc:
+                logger.warning("minor_blocklist_scan_unreadable", file=path.name, error=str(exc))
+                yield path.stem, None
                 continue
             version = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
             with self._lock:
@@ -117,10 +162,10 @@ class WithheldFiles:
                     # Not cached: the version above is the file we failed to read,
                     # and pinning it would block every image until something else touched it.
                     logger.warning("minor_blocklist_scan_unreadable", file=path.name, error=str(exc))
-                    yield None
+                    yield path.stem, None
                     continue
                 try:
-                    cached = (version, self._scan_paths(ScanSummary.model_validate_json(raw)))
+                    cached = (version, self._scan_paths(ScanSummary.model_validate_json(raw), path.stem))
                 except Exception as exc:
                     # Fail closed: keep what it blocked before, plus every file it still names.
                     logger.warning("minor_blocklist_scan_unreadable", file=path.name, error=str(exc))
@@ -128,45 +173,47 @@ class WithheldFiles:
                     if named is None or prior is None:
                         cached = (version, None)
                     else:
-                        cached = (version, {**dict.fromkeys(named, _UNREADABLE), **prior})
+                        cached = (version, {**dict.fromkeys(named, _unreadable(path.stem)), **prior})
                 with self._lock:
                     self._by_file[path] = cached
-            yield cached[1]
+            yield path.stem, cached[1]
         with self._lock:
             for gone in set(self._by_file) - seen:
                 self._by_file.pop(gone, None)
 
-    def reason(self, target: Path) -> WithheldReason | None:
+    def held(self, target: Path) -> Held | None:
         """Why the file *target* resolves to is withheld now, or ``None``."""
         resolved = Path(os.path.realpath(target))
-        found: WithheldReason | None = None
-        for verdicts in self._verdicts():
-            reason = _UNREADABLE if verdicts is None else verdicts.get(resolved)
-            if reason == "minor-exposed":
-                return reason
-            found = found or reason
+        found: Held | None = None
+        for scan, verdicts in self._verdicts():
+            found = _first(found, _unreadable(scan) if verdicts is None else verdicts.get(resolved))
+            if found is not None and found.rank == 0:
+                break
         return found
 
-    def rows(self, summary: ScanSummary) -> dict[str, WithheldReason]:
+    def rows(self, summary: ScanSummary) -> dict[str, Held]:
         """``rel_path`` -> why its file is withheld, for the rows of *summary* whose file is.
 
         *summary* counts too, whether or not it is still saved.
         """
-        every_file: WithheldReason | None = None
-        merged = self._scan_paths(summary)
-        for verdicts in self._verdicts():
+        every_file: Held | None = None
+        merged = self._scan_paths(summary, summary.scan_id)
+        for scan, verdicts in self._verdicts():
             if verdicts is None:
-                every_file = _UNREADABLE
+                every_file = _first(every_file, _unreadable(scan))
                 continue
-            for file, reason in verdicts.items():
-                _add(merged, file, reason)
+            for file, held in verdicts.items():
+                merged[file] = _first(merged.get(file), held) or held
         if not merged and every_file is None:
             return {}
-        found: dict[str, WithheldReason] = {}
+        found: dict[str, Held] = {}
         for r in summary.results:
-            reasons = {merged.get(file) for file in _files_of(summary, r)}
-            if "minor-exposed" in reasons:
-                found[r.rel_path] = "minor-exposed"
-            elif every_file is not None or "minor-unchecked" in reasons:
-                found[r.rel_path] = "minor-unchecked"
+            verdict = every_file
+            for file in _files_of(summary, r):
+                verdict = _first(merged.get(file), verdict)
+            if verdict is not None:
+                found[r.rel_path] = verdict
+        if others := Counter(held.scan for held in found.values() if held.scan != summary.scan_id):
+            # keep_reason has no room for the scan, and deleting it is what releases the file.
+            logger.info("rows_withheld_by_other_scans", scan_id=summary.scan_id, scans=dict(others))
         return found

@@ -90,6 +90,26 @@ adult is excluded too. Set `overlap` to get the rule curator used up to
 server does not start, rather than falling back to either rule. `GET /health`
 reports the rule in use as `minor_exposed`.
 
+### Files held back by another scan
+
+`keep_reason` says why an image is left out, not which scan says so. The CLI prints
+the file of each saved scan that holds images back, and the server logs their ids
+(`rows_withheld_by_other_scans`).
+
+- **A scan is running.** Until its nudity check has answered for an image with an age
+  under 18, that image counts as `minor-unchecked`, for the exports of finished scans
+  too. Export again when the scan has finished.
+- **An older scan is out of date**, for example the file was replaced since. Scan
+  again, then delete the old scan: `DELETE /scan/{scan_id}`, or from a shell remove
+  its `<scan_id>.json` from the scan store (`ARGUS_CURATOR_CACHE_DIR`, by default
+  `~/.cache/argus_curator/scans`).
+- **A saved scan can't be read.** It holds back the files it names, or every file when
+  it names none. If nothing is left to export, the export is refused, names the scan,
+  and leaves the destination as it was. Restore that file, or delete it in the same way
+  and scan its folder again, so its images are checked.
+- **The scan store can't be read.** It holds everything back until its permissions are
+  fixed.
+
 ## Limits: read before relying on it for moderation
 
 - **Content checks need their servers, and both miss things.** NudeNet

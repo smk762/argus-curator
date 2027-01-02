@@ -297,7 +297,7 @@ class ScanCache(RuleBasedStateMachine):
         damaged = any(kind != EXACT for kind, _ in self.owed.values())
         for rel in FILES:
             target = self.folder / rel
-            blocked = self.blocks.reason(target) is not None
+            blocked = self.blocks.held(target) is not None
             owed = any(kind == EVERYTHING or str(target.resolve()) in paths for kind, paths in self.owed.values())
             if owed:
                 assert blocked, rel

@@ -97,7 +97,7 @@ write-guard still refuses a cross-site write.
 | `POST /scan/{scan_id}/select` | Dry-run of the export filter, cap, ranking and split → `{total, kept, rank, train, held_out, rows: [{rel_path, abs_path, kept, keep_reason, rank, split}]}`, kept rows first and best first. Read `kept` for whether a row is in the selection; `keep_reason` is why it was left out, empty when kept. Writes nothing. See [Ranking, max_keep and splits](#ranking-max_keep-and-splits). A speech scan's rows carry `speaker_id` (and `consent_distance` under `speech.consent_record`, [consented voice binding](speech.md#consented-voice-binding)), and `speech` the hours kept ([Speech scans](speech.md#select-and-export)) |
 | `POST /scan/{scan_id}/delete` | Delete source files in the scan (`rel_path` or `rel_paths`, all or nothing: a path not in the scan is a 404, a running scan a 409) and drop their rows. A symlink's row deletes the link only, and a withheld verdict on it stays with the file → `{rel_paths, total}`. Any image needs `--allow-delete` / `ARGUS_CURATOR_ALLOW_DELETE=1` / `ARGUS_CURATOR_DEVMODE=1` (else 403 unless under-18 exposed); `/health` reports `delete_any` |
 | `POST /upload` | Multipart image upload (`files` + `folder`) into a folder under the source root. Each file is capped at `ARGUS_CURATOR_MAX_UPLOAD_MB` (default 50); a larger one is a 413 and nothing is saved |
-| `POST /export` | Structure-preserving transfer + manifest → `ExportResult`. A speech scan exports its clips, a `.txt` transcript beside each and `speech_manifest.jsonl` (`modality: speech`; needs `speech.corpus` and `speech.license`, or `speech.consent_record`) |
+| `POST /export` | Structure-preserving transfer + manifest → `ExportResult`. A speech scan exports its clips, a `.txt` transcript beside each and `speech_manifest.jsonl` (`modality: speech`; needs `speech.corpus` and `speech.license`, or `speech.consent_record`). 409, with nothing written, when a saved scan that can't be read holds back all there was to export ([recovering](moderation.md#files-held-back-by-another-scan)) |
 | `POST /scan/folder/stream` | Same as `/scan/folder`, streaming live progress over SSE |
 | `POST /export/stream` | Same as `/export`, streaming per-file transfer progress over SSE |
 | `GET  /scans` | Cached scans, newest first, plus `active`: the one running, with its phase, counts, `pending_checks` and `cancelling` |
@@ -227,7 +227,8 @@ then the split. A select and an export with the same fields keep the same
 images, in the same order, in the same parts. Last, a file another saved scan
 withholds ([under-18 rule](moderation.md#the-under-18-rule-minor-exposed)) is
 taken out. Its place under `max_keep` and in the split stays empty, so a scan
-saved between two requests can leave an image out but never moves another.
+saved between two requests can leave an image out but never moves another. A part
+left with no image that way is refused with 400.
 
 - **`rank`** orders the kept images, best first. `"score"` (the default): the
   curation score, then the primary face's identity distance. `"identity"`: the

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import random
 import shutil
 import threading
@@ -28,9 +29,10 @@ from argus_curator import export as export_mod
 from argus_curator import faces as faces_mod
 from argus_curator import nsfw as nsfw_mod
 from argus_curator.cli import app as cli_app
-from argus_curator.models import PersonDetection, ScanSummary
+from argus_curator.models import ExportRequest, PersonDetection, ScanSummary
 from argus_curator.server.app import create_app
 from argus_curator.store import ScanStore, default_cache_dir
+from argus_curator.withheld import ScansUnreadable, WithheldFiles
 
 ALL = ["a.png", "b.png", "c.png"]
 SCAN = {"folder": "", "config": {"blur_threshold": 0.0, "cluster_distance": -1}, "faces": {"enabled": True}}
@@ -231,17 +233,96 @@ def test_no_image_changes_part_when_a_rescan_starts_between_the_two_exports(site
     assert site.export(scan_id, "again", split=split, split_part="held_out")["copied"] == 6
 
 
-def test_an_unreadable_scan_file_holds_everything_back_until_it_goes(site: Site) -> None:
+def test_a_part_whose_images_are_all_withheld_is_refused(site: Site) -> None:
+    scan_id, split = site.scan(), {"held_out": 1}
+    rows = site.client.post(f"/scan/{scan_id}/select", json={"min_score": 0.0, "split": split}).json()["rows"]
+    site.scan(*(r["rel_path"] for r in rows if r["split"] == "held_out"))
+    body = {"scan_id": scan_id, "dest": "x", "min_score": 0.0, "split": split, "split_part": "held_out"}
+    resp = site.client.post("/export", json=body)
+    assert resp.status_code == 400 and "held_out part is withheld" in resp.json()["detail"]
+    assert not (site.out / "x").exists()
+
+
+def _names_every_row(site: Site, scan_id: str) -> str:
+    """A scan file that is JSON, but not a scan any more: it holds back the files it names."""
+    data = json.loads((site.cache / f"{scan_id}.json").read_text(encoding="utf-8"))
+    del data["target_profile"], data["config"]
+    return json.dumps(data)
+
+
+@pytest.mark.parametrize("damage", ["truncated", "schema"])
+def test_an_unreadable_scan_file_holds_everything_back_until_it_goes(site: Site, damage: str) -> None:
     scan_id = site.scan()
+    assert site.export(scan_id, "x")["copied"] == 3
+    before = {p.name: p.read_bytes() for p in (site.out / "x").iterdir()}
     damaged = site.cache / "damaged.json"
-    damaged.write_text('{"results": [', encoding="utf-8")
+    damaged.write_text('{"results": [' if damage == "truncated" else _names_every_row(site, scan_id), encoding="utf-8")
     assert not any(site.served(name) for name in ALL)
     assert site.select(scan_id) == dict.fromkeys(ALL, "minor-unchecked")
-    assert site.export(scan_id, "x")["copied"] == 0
-    assert site.images("x") == []
-    damaged.unlink()
+
+    body = {"scan_id": scan_id, "dest": "x", "min_score": 0.0}
+    for request in (body, {**body, "selection": ["a.png"]}, {**body, "split": {"held_out": 1}}):
+        resp = site.client.post("/export", json=request)
+        assert resp.status_code == 409 and "saved scan damaged can't be read" in resp.json()["detail"]
+    stream = site.client.post("/export/stream", json=body).text
+    assert "event: error" in stream and "saved scan damaged can't be read" in stream
+    assert {p.name: p.read_bytes() for p in (site.out / "x").iterdir()} == before
+
+    assert site.client.delete("/scan/damaged").status_code == 200
     assert all(site.served(name) for name in ALL)
     assert site.export(scan_id, "x")["copied"] == 3
+
+
+def test_a_scan_file_damaged_before_the_first_transfer_leaves_the_manifest(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scan_id = site.scan()
+    site.export(scan_id, "x")
+    before = site.manifest("x")
+    real = export_mod.plan_dest_paths
+
+    def damage(*args: Any, **kwargs: Any) -> Any:
+        (site.cache / "damaged.json").write_text("{", encoding="utf-8")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(export_mod, "plan_dest_paths", damage)
+    resp = site.client.post("/export", json={"scan_id": scan_id, "dest": "x", "min_score": 0.0})
+    assert resp.status_code == 409
+    assert site.manifest("x") == before == ALL
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+@pytest.mark.parametrize("mode", [0o300, 0o600])
+def test_an_unreadable_scan_store_holds_everything_back(site: Site, mode: int) -> None:
+    scan_id = site.scan()
+    summary = ScanStore(site.cache).load(scan_id)
+    assert summary is not None
+    site.cache.chmod(mode)
+    try:
+        assert not any(site.served(name) for name in ALL)
+        held = WithheldFiles(site.client.app.state.scan_store)
+        assert {rel: h.reason for rel, h in held.rows(summary).items()} == dict.fromkeys(ALL, "minor-unchecked")
+        req = ExportRequest(scan_id=scan_id, dest=str(site.out / "x"), min_score=0.0)
+        with pytest.raises(ScansUnreadable):
+            export_mod.export_selection(summary, req, withheld=held)
+    finally:
+        site.cache.chmod(0o700)
+    assert not (site.out / "x").exists()
+    assert all(site.served(name) for name in ALL)
+
+
+def test_a_library_export_needs_a_store_it_can_open(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = ScanStore(site.cache)
+    summary = store.load(site.scan())
+    assert summary is not None
+    blocker = site.out / "file"
+    blocker.touch()
+    monkeypatch.setenv("ARGUS_CURATOR_CACHE_DIR", str(blocker / "scans"))
+    req = ExportRequest(dest=str(site.out / "x"), min_score=0.0)
+    with pytest.raises(ScansUnreadable, match="ARGUS_CURATOR_CACHE_DIR, or pass withheld="):
+        export_mod.export_selection(summary, req)
+    assert not (site.out / "x").exists()
+    assert export_mod.export_selection(summary, req, withheld=WithheldFiles(store)).copied == 3
 
 
 def _after_first_transfer(monkeypatch: pytest.MonkeyPatch, act: Any) -> None:
@@ -291,13 +372,43 @@ def test_files_nothing_withholds_export_as_before(site: Site) -> None:
     assert site.manifest("x") == ALL
 
 
+def _cli(site: Site, dest: Path, report: Path) -> Any:
+    args = ["scan", str(site.root), "--blur-threshold", "0", "--keep-similar", "--copy-to", str(dest)]
+    return CliRunner().invoke(cli_app, [*args, "--csv", str(report)])
+
+
 def test_the_cli_export_and_its_report_use_the_same_block(site: Site, tmp_path: Path) -> None:
     flagged = site.scan("b.png")
-    default_cache_dir().mkdir(parents=True, exist_ok=True)
+    site.young = set()
     shutil.copy(site.cache / f"{flagged}.json", default_cache_dir())
     dest, report = tmp_path / "cli", tmp_path / "report.csv"
-    args = ["scan", str(site.root), "--blur-threshold", "0", "--keep-similar", "--copy-to", str(dest)]
-    result = CliRunner().invoke(cli_app, [*args, "--csv", str(report)])
+    result = _cli(site, dest, report)
     assert result.exit_code == 0, result.output
     assert sorted(p.name for p in dest.glob("*.png")) == ["a.png", "c.png"]
     assert _report(report)["b.png"] == _report(dest / export_mod.REPORT_NAME)["b.png"] == ("False", "minor-exposed")
+    # The scan to delete, by its file.
+    assert f"Held back by another saved scan: 1 image(s), {default_cache_dir() / flagged}.json" in result.output
+
+
+def test_the_cli_refuses_when_an_unreadable_scan_holds_everything_back(site: Site, tmp_path: Path) -> None:
+    dest, report = tmp_path / "cli", tmp_path / "report.csv"
+    assert _cli(site, dest, report).exit_code == 0
+    before = {p.name: p.read_bytes() for p in dest.iterdir()}
+    (default_cache_dir() / "damaged.json").write_text("{", encoding="utf-8")
+    result = _cli(site, dest, report)
+    assert result.exit_code == 2
+    assert "saved scan damaged can't be read" in result.output and str(default_cache_dir()) in result.output
+    assert {p.name: p.read_bytes() for p in dest.iterdir()} == before
+
+
+def test_the_cli_report_agrees_with_the_export_when_a_scan_is_saved_meanwhile(
+    site: Site, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    flagged = site.cache / f"{site.scan(*ALL)}.json"
+    site.young = set()
+    _after_first_transfer(monkeypatch, lambda: shutil.copy(flagged, default_cache_dir()))
+    dest, report = tmp_path / "cli", tmp_path / "report.csv"
+    assert _cli(site, dest, report).exit_code == 0
+    (landed,) = [p.name for p in dest.glob("*.png")]
+    assert _report(report) == _report(dest / export_mod.REPORT_NAME)
+    assert {rel for rel, (keep, _) in _report(report).items() if keep == "True"} == {landed}
