@@ -42,13 +42,13 @@ The records below were backfilled from `CLAUDE.md` and merged PRs (#257), and ac
 | [0014](0014-require-a-service-token-for-write-routes-off-loopback.md) | Require `ARGUS_CURATOR_API_TOKEN` for every write route unless the server binds loopback | proposed | 2026-12-09 |
 | [0015](0015-read-puppets-wire-through-cortex-pose-wire.md) | Read argus-puppet's wire through argus-cortex's `pose_wire`, not a local parser | proposed | 2026-12-09 |
 | [0016](0016-let-a-local-judge-decide-when-singguard-gives-no-verdict.md) | Let a self-hosted judge model decide a frame SingGuard's reasoning gives no verdict on | proposed | 2026-12-14 |
-| [0017](0017-require-the-service-token-for-image-reads.md) | Require `ARGUS_CURATOR_API_TOKEN` for `GET /image` and `GET /thumb` as for a write | proposed | 2026-12-31 |
+| [0017](0017-require-the-service-token-for-image-reads.md) | Require `ARGUS_CURATOR_API_TOKEN` for `GET /image` and `GET /thumb` as for a write | accepted | 2026-12-31 |
 
 `0000-template.md` is cortex's template, not a decision; its link to ADR-0001 points at cortex's record.
 
 ADR-0013 and ADR-0014 stay `proposed` until a person accepts them. The write-route token check ADR-0014 records
 is already what `create_app` does, and `tests/test_api_token.py` holds it: off loopback, every write answers 503
 until `ARGUS_CURATOR_API_TOKEN` is set. Publishing the API off loopback without that token is closed. `GET /image` and
-`GET /thumb` follow the same rule, which ADR-0017 (also `proposed`) adds to ADR-0014. The other reads stay open to
+`GET /thumb` follow the same rule, which ADR-0017 (accepted) adds to ADR-0014. The other reads stay open to
 whoever can reach the port, and a `Host` that is not an IP literal, `localhost`,
 or `ARGUS_CURATOR_TRUSTED_HOSTS` is refused on those reads too.
