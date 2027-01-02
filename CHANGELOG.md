@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   
 ### Changed
 
+- The wire schema states two rules the server already keeps: a `ConsentCheck` has a `reason` exactly when it is not
+  `eligible`, and an `ExportRequest` with `speech` names its source (`corpus` and `license`, or `consent_record` and
+  `consent_delivery`).
 - A file another saved scan withholds is taken out after the cap and the split, and nothing takes its place. A scan
   saved between the `train` and the `held_out` export no longer moves other images from one part to the other. A part
   whose images are all withheld is a 400.

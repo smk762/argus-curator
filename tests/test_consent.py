@@ -197,6 +197,20 @@ def test_a_missing_record_makes_the_set_ineligible(faces_stub: dict, consent_set
     assert str(consent_set) not in check.detail
 
 
+@pytest.mark.parametrize("found", [True, False])
+def test_a_scans_consent_check_matches_the_wire_schema(faces_stub: dict, consent_set: Path, found: bool) -> None:
+    from test_schema import _schema_matches
+
+    from argus_curator.models import wire_schema
+
+    if not found:
+        (consent_set / "consent.json").unlink()
+    check = _scan(consent_set).consent
+    assert check is not None and check.eligible is found
+    defs = wire_schema()["$defs"]
+    assert _schema_matches(check.model_dump(mode="json"), defs["ConsentCheck"], defs)
+
+
 @pytest.mark.parametrize(
     ("overrides", "reason"),
     [

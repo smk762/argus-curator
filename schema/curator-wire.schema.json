@@ -686,6 +686,28 @@
     },
     "ConsentCheck": {
       "description": "What the scan made of its consent record (ScanSummary.consent).\n\nNever the record: a record names a person, so the scan keeps only the\nverdict, the record's hashes and which images are the references. It is\npart of the scan, so deleting or purging the scan removes it.",
+      "oneOf": [
+        {
+          "properties": {
+            "eligible": {
+              "const": true
+            },
+            "reason": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "eligible": {
+              "const": false
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        }
+      ],
       "properties": {
         "checked_at": {
           "format": "date-time",
@@ -1677,7 +1699,49 @@
         "speech": {
           "anyOf": [
             {
-              "$ref": "#/$defs/SpeechSelection"
+              "$ref": "#/$defs/SpeechSelection",
+              "oneOf": [
+                {
+                  "properties": {
+                    "consent_delivery": {
+                      "type": "null"
+                    },
+                    "consent_record": {
+                      "type": "null"
+                    },
+                    "corpus": {
+                      "type": "string"
+                    },
+                    "license": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "corpus",
+                    "license"
+                  ]
+                },
+                {
+                  "properties": {
+                    "consent_delivery": {
+                      "type": "string"
+                    },
+                    "consent_record": {
+                      "type": "string"
+                    },
+                    "corpus": {
+                      "type": "null"
+                    },
+                    "license": {
+                      "type": "null"
+                    }
+                  },
+                  "required": [
+                    "consent_record",
+                    "consent_delivery"
+                  ]
+                }
+              ]
             },
             {
               "type": "null"
