@@ -15,7 +15,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, get_args
 
 import imagehash
 import numpy as np
@@ -31,6 +31,7 @@ from argus_curator.models import (
     FaceSourceFilter,
     GuardResult,
     ImageResult,
+    MinorExposedMode,
     RankBy,
     ScanSummary,
     SetAge,
@@ -53,7 +54,6 @@ MINOR_AGE_YEARS = 18.0
 # exposure. "overlap": curator's older rule, which also places the exposure on a
 # young person's box. Operator configuration only, never a request field.
 MINOR_EXPOSED_ENV = declared.MINOR_EXPOSED.name
-MinorExposedMode = Literal["frame", "overlap"]
 MINOR_EXPOSED_MODES: tuple[str, ...] = get_args(MinorExposedMode)
 DEFAULT_MINOR_EXPOSED: MinorExposedMode = "frame"
 
@@ -274,6 +274,8 @@ def minor_unchecked(result: ImageResult) -> bool:
 
     :func:`minor_exposed` has no reading to judge there; the rule fails closed.
     """
+    if result.carried_verdict is not None and result.carried_verdict.unchecked:
+        return True
     return result.nudenet_failed and has_minor_age(result)
 
 
@@ -296,7 +298,13 @@ def minor_exposed(result: ImageResult, mode: MinorExposedMode | None = None) -> 
     overlaps no box at all; one that overlaps only adults does not. It fails
     closed: a young face with no person box, or a young age with no box to
     place it, flags any exposure.
+
+    The verdict carried over from a deleted link to the same file counts too.
     """
+    if result.carried_verdict is not None and result.carried_verdict.exposed:
+        mode = minor_exposed_mode() if mode is None else check_minor_exposed_mode(mode)
+        if mode in result.carried_verdict.exposed:
+            return True
     if result.nsfw is None or not is_exposed(result):
         return False
     face_years = [_mivolo_years(face.attributes) for face in result.faces]

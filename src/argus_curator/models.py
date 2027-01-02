@@ -1043,6 +1043,21 @@ class BodyPoseLabels(BaseModel):
     facing: BodyFacing
 
 
+# The under-18 rule's two modes (see selection.minor_exposed).
+MinorExposedMode = Literal["frame", "overlap"]
+
+
+class CarriedVerdict(BaseModel):
+    """What the under-18 rule said of a deleted link's row, kept on the rows of the file it pointed to."""
+
+    model_config = RESPONSE_ONLY
+
+    # The modes under which the link's row was exposed.
+    exposed: list[MinorExposedMode] = Field(default_factory=list)
+    # The link's row had an under-18 age and a failed nudity check.
+    unchecked: bool = False
+
+
 class ImageResult(BaseModel):
     """Per-image curation record — superset of imogen's scanner output.
 
@@ -1134,6 +1149,9 @@ class ImageResult(BaseModel):
     # rule excludes it whatever they say (selection.hard_exclusion), and the
     # server does not serve it (selection.minor_withheld).
     nudenet_failed: bool = False
+    # The under-18 verdict of a deleted link to this same file (scanner.carry_withheld).
+    # It counts beside this row's own readings. None = no link's verdict was carried.
+    carried_verdict: CarriedVerdict | None = None
     # SingGuard policy verdict (None = not checked, or the check failed).
     guard: GuardResult | None = None
     # Only when GuardConfig.variants ran: every policy's verdict by name, the

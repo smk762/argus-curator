@@ -46,6 +46,33 @@
       "title": "BodyPoseLabels",
       "type": "object"
     },
+    "CarriedVerdict": {
+      "description": "What the under-18 rule said of a deleted link's row, kept on the rows of the file it pointed to.",
+      "properties": {
+        "exposed": {
+          "items": {
+            "enum": [
+              "frame",
+              "overlap"
+            ],
+            "type": "string"
+          },
+          "title": "Exposed",
+          "type": "array"
+        },
+        "unchecked": {
+          "default": false,
+          "title": "Unchecked",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "exposed",
+        "unchecked"
+      ],
+      "title": "CarriedVerdict",
+      "type": "object"
+    },
     "ClipResult": {
       "description": "Per-clip record of a speech scan, keyed by ``rel_path`` like :class:`ImageResult`.\n\nA measurement is ``None`` when the scan never got to it (the clip could not\nbe decoded, or the check was not asked for). The corpus labels\n(``speaker``, ``accent``, ``language``, ``age``) are copied verbatim from\nthe corpus metadata, never estimated.",
       "properties": {
@@ -2902,6 +2929,17 @@
           "title": "Artifact Score",
           "type": "number"
         },
+        "carried_verdict": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CarriedVerdict"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "consent": {
           "anyOf": [
             {
@@ -3424,6 +3462,7 @@
         "erax",
         "erax_filled",
         "nudenet_failed",
+        "carried_verdict",
         "guard",
         "guard_variants",
         "crop",

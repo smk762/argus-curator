@@ -63,6 +63,10 @@ clear it, scan again with a check that succeeds and delete the old scan: every
 saved scan counts. Deleting the file still needs `--allow-delete`. A scan that did
 not run NudeNet has no failed checks, and this rule excludes nothing in it.
 
+The verdict belongs to the file, not to one row. When a link's row is deleted, the
+file it pointed to stays, and keeps the verdict (`carried_verdict` on its rows): it
+is still not served, kept or exported, and can be deleted by the same rule.
+
 Ages come from every face (MiVOLO, with or without the body) and from people
 found with no face (body-only MiVOLO). A FairFace age bracket does not count.
 Covered parts, faces, belly, feet and chest are not exposure.
