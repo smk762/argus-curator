@@ -12,7 +12,7 @@ import json
 import os
 import threading
 from collections import Counter
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import get_args
 
@@ -21,7 +21,7 @@ import structlog
 from argus_curator import declared
 from argus_curator.models import ImageResult, ScanSummary, WithheldReason
 from argus_curator.selection import Held, MinorExposedMode, minor_exposed_mode, minor_withheld_reason
-from argus_curator.store import ScanStore, default_cache_dir
+from argus_curator.store import ScanStore, ScansUnreadable, default_cache_dir
 
 logger = structlog.get_logger()
 
@@ -31,18 +31,6 @@ _Verdicts = Mapping[Path, Held]
 def _unreadable(scan: str) -> Held:
     """What a scan file that cannot be read says of a file: the rule has nothing to judge, and fails closed."""
     return Held("minor-unchecked", scan, readable=False)
-
-
-class ScansUnreadable(RuntimeError):
-    """Nothing was exported, because a saved scan (or the store they are in) cannot be read."""
-
-    @classmethod
-    def by(cls, scans: Collection[str]) -> ScansUnreadable:
-        """The refusal naming *scans* (``Held.scan``; "" is the store itself)."""
-        if "" in scans:
-            return cls("the scan store can't be read, and holds every file back until it can")
-        names = ", ".join(sorted(scans))
-        return cls(f"saved scan {names} can't be read, and holds the files back until it is fixed or deleted")
 
 
 def _row_names(folder: str | None, abs_path: str | None, rel_path: str | None) -> list[str]:
@@ -89,7 +77,7 @@ class WithheldFiles:
     set back still changes ctime, so neither can keep a stale verdict.
 
     It fails closed: a scan file that does not parse blocks every file it names,
-    and one that names nothing legibly (truncated, not JSON) blocks every file
+    and one that names nothing legibly (truncated, not JSON, not UTF-8) blocks every file
     until it is fixed or deleted. ``None`` in the cache stands for that. A read
     that fails is not cached: pinning that version would block every file until
     something else touched the scan file. An unreadable scan store holds
@@ -162,6 +150,12 @@ class WithheldFiles:
                     # Not cached: the version above is the file we failed to read,
                     # and pinning it would block every image until something else touched it.
                     logger.warning("minor_blocklist_scan_unreadable", file=path.name, error=str(exc))
+                    yield path.stem, None
+                    continue
+                except UnicodeDecodeError as exc:  # damaged, and no name in it can be trusted
+                    logger.warning("minor_blocklist_scan_unreadable", file=path.name, error=str(exc))
+                    with self._lock:
+                        self._by_file[path] = (version, None)
                     yield path.stem, None
                     continue
                 try:

@@ -14,11 +14,13 @@ import json
 import os
 import threading
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import structlog
+from pydantic import ValidationError
 
 from argus_curator import declared
 from argus_curator.models import STORE_CONTEXT, ScanSummary
@@ -34,6 +36,18 @@ def default_cache_dir() -> Path:
 
 class SupersededError(RuntimeError):
     """A snapshot was not stored: its scan was deleted, or saved again, while it was being written."""
+
+
+class ScansUnreadable(RuntimeError):
+    """A saved scan (or the store they are in) cannot be read, so what was asked of it is refused."""
+
+    @classmethod
+    def by(cls, scans: Collection[str]) -> ScansUnreadable:
+        """The refusal naming *scans* (``Held.scan``; "" is the store itself)."""
+        if "" in scans:
+            return cls("the scan store can't be read, and holds every file back until it can")
+        names = ", ".join(sorted(scans))
+        return cls(f"saved scan {names} can't be read, and holds the files back until it is fixed or deleted")
 
 
 class ScanStore:
@@ -189,18 +203,30 @@ class ScanStore:
         return count
 
     def load(self, scan_id: str) -> ScanSummary | None:
+        """The saved scan, or ``None`` when there is none; :class:`ScansUnreadable` when its file is damaged."""
         path = self._path(scan_id)
         with self._write_lock:
             try:
                 raw = path.read_text(encoding="utf-8")
             except FileNotFoundError:  # never saved, or a delete got there first
                 return None
+            except (OSError, UnicodeDecodeError) as exc:
+                raise self._unreadable(path, exc) from exc
             embeddings = self.held_embeddings(scan_id)
             voice_windows = self.held_voice_windows(scan_id)
-        summary = ScanSummary.model_validate_json(raw)
+        try:
+            summary = ScanSummary.model_validate_json(raw)
+        except ValidationError as exc:
+            raise self._unreadable(path, exc) from exc
         summary.embeddings.update(embeddings)
         summary.voice_windows.update(voice_windows)
         return summary
+
+    @staticmethod
+    def _unreadable(path: Path, exc: Exception) -> ScansUnreadable:
+        # The cause goes to the log only: a validation error quotes the file.
+        logger.warning("scan_unreadable", file=path.name, error=str(exc))
+        return ScansUnreadable.by([path.stem])
 
     def load_page(
         self,

@@ -41,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A save of a scan still being written when the scan is deleted or purged no longer brings it back, and an older save no
   longer replaces a newer one. The save is dropped (`ScanStore.save` returns `None`), and `save_snapshot` raises
   `SupersededError`, so the scanner knows that its rows are not on disk.
+- A saved scan that isn't valid UTF-8 is treated as any other that can't be read: it holds every file back, and an export
+  is refused (409, CLI status 2) naming it. It was a 500, and a traceback in the CLI.
+- A request for a saved scan that can't be read (view, select, export, delete an image, `/image` and `/thumb` with its
+  `scan_id`) is a 409 naming the scan, not a bare 500. `ScanStore.load` raises `ScansUnreadable`.
+- The docs no longer say that `--cors-any` opens every read: `/image` and `/thumb` need the API token as a write does.
 
 ## [0.29.1] - 2026-12-27
 
