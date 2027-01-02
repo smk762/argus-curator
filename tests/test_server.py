@@ -2991,12 +2991,12 @@ def test_a_symlink_loop_is_not_an_unhandled_containment_error(tmp_path: Path) ->
 
 def test_a_symlink_loop_does_not_make_an_unparseable_scan_block_everything(tmp_path: Path) -> None:
     """On Python 3.12 ``resolve`` raised ``RuntimeError`` here, so the scan read as naming no file at all."""
-    from argus_curator.server.app import _MinorBlockList
+    from argus_curator.withheld import WithheldFiles
 
     loop = tmp_path / "loop.png"
     loop.symlink_to(loop)
     raw = json.dumps({"folder": str(tmp_path), "results": [{"rel_path": "loop.png"}]})
-    assert _MinorBlockList._named_paths(raw) == frozenset({loop})
+    assert WithheldFiles._named_paths(raw) == frozenset({loop})
 
 
 async def test_non_streaming_scan_keeps_slot_held_until_worker_thread_finishes(

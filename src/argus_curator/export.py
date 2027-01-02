@@ -58,6 +58,8 @@ from argus_curator.selection import (
     primary_face,
     scan_references,
 )
+from argus_curator.store import ScanStore
+from argus_curator.withheld import WithheldFiles
 
 logger = structlog.get_logger()
 
@@ -737,6 +739,7 @@ def export_selection(
     req: ExportRequest,
     progress: ProgressFn | None = None,
     moved: list[str] | None = None,
+    withheld: WithheldFiles | None = None,
 ) -> ExportResult:
     """Select per the request, transfer files, and write the manifest/report.
 
@@ -748,6 +751,11 @@ def export_selection(
     source. It is filled as the export goes, so a caller still learns what moved
     when a later step raises (a full disk while writing the report) and no
     :class:`ExportResult` comes back.
+
+    *withheld* is the under-18 rule's answer per file, read from every saved scan
+    (the default store's when not given). It decides the selection, and is asked
+    again before each transfer: a file a scan saved meanwhile withholds stays
+    where it is, is counted in ``skipped`` and gets its keep reason.
     """
     if summary.is_speech:
         # A speech scan's clips get their own rows (SpeechManifestRow) in their own file (#187).
@@ -755,6 +763,9 @@ def export_selection(
 
         return export_speech(summary, req, progress=progress, moved=moved)
     results = summary.results
+    if withheld is None:
+        withheld = WithheldFiles(ScanStore())
+    blocked = withheld.rows(summary)
     split: dict[str, SplitPart] = {}
     gate: FaceSourceGate | None = None
 
@@ -770,7 +781,9 @@ def export_selection(
 
         # A named list overrides neither the under-18 rule nor any reject.
         keep_reason = {
-            r.rel_path: hard_exclusion(r) or refused.get(r.rel_path) or ("" if r.rel_path in wanted else "not-selected")
+            r.rel_path: hard_exclusion(r, blocked.get(r.rel_path))
+            or refused.get(r.rel_path)
+            or ("" if r.rel_path in wanted else "not-selected")
             for r in results
         }
         selected = [r for r in results if keep_reason[r.rel_path] == ""]
@@ -789,6 +802,7 @@ def export_selection(
             embeddings=summary.embeddings,
             gate=gate,
             references=scan_references(summary),
+            withheld=blocked,
         )
         selected, keep_reason = plan.chosen, plan.keep_reason
         if req.split is not None:
@@ -830,6 +844,11 @@ def export_selection(
         src = Path(r.abs_path)
         if not src.exists():
             logger.warning("export_source_missing", rel_path=r.rel_path)
+            skipped += 1
+        elif (reason := withheld.reason(src)) is not None:
+            logger.warning("export_source_withheld", rel_path=r.rel_path, reason=reason)
+            keep_reason[r.rel_path] = reason
+            selected_rel.discard(r.rel_path)
             skipped += 1
         else:
             dst = dest_root / dest_paths[r.rel_path]

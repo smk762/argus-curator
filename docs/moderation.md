@@ -50,7 +50,12 @@ upload or moderation queue.
 One exclusion is not a filter you choose. When MiVOLO reads any face or body
 in the image as under 18 and NudeNet (or EraX) gives it an exposed score of at
 least 0.2, the image is never kept or exported, whatever the request says, a
-named `selection` included. Its keep reason is `minor-exposed`. The server also
+named `selection` included. Its keep reason is `minor-exposed`. Viewing, selection
+and export (the CLI's too) share one answer per file, read from every saved scan,
+so a row can be left out for a reason another scan found. A saved scan that can't
+be read holds back every file it may name (`minor-unchecked`) until it is fixed or
+deleted. An export asks again before each file: one withheld since it started is not
+transferred, and counts in `skipped`. The server also
 refuses to serve the original file (`GET /image`), and lets `POST
 /scan/{id}/delete` remove it without `--allow-delete`.
 

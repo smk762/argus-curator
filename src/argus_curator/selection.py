@@ -36,6 +36,7 @@ from argus_curator.models import (
     ScanSummary,
     SetAge,
     SplitPart,
+    WithheldReason,
 )
 from argus_curator.nsfw import exposed_score, is_exposed
 
@@ -279,9 +280,16 @@ def minor_unchecked(result: ImageResult) -> bool:
     return result.nudenet_failed and has_minor_age(result)
 
 
+def minor_withheld_reason(result: ImageResult, mode: MinorExposedMode | None = None) -> WithheldReason | None:
+    """Why this row withholds its file, or ``None``. :class:`argus_curator.withheld.WithheldFiles` has the file's answer."""
+    if minor_exposed(result, mode):
+        return "minor-exposed"
+    return "minor-unchecked" if minor_unchecked(result) else None
+
+
 def minor_withheld(result: ImageResult, mode: MinorExposedMode | None = None) -> bool:
     """True when the server must not show the frame: :func:`minor_exposed`, or :func:`minor_unchecked`."""
-    return minor_exposed(result, mode) or minor_unchecked(result)
+    return minor_withheld_reason(result, mode) is not None
 
 
 def minor_exposed(result: ImageResult, mode: MinorExposedMode | None = None) -> bool:
@@ -779,7 +787,7 @@ def _face_source_exclusion(
     return None
 
 
-def hard_exclusion(result: ImageResult) -> str | None:
+def hard_exclusion(result: ImageResult, withheld: WithheldReason | None = None) -> str | None:
     """Why no request can keep *result* (a named selection included), or ``None``.
 
     An under-18 age with a reported exposed score first (under the configured
@@ -788,14 +796,16 @@ def hard_exclusion(result: ImageResult) -> str | None:
     so the under-18 rule cannot speak for it; that covers a prefilter drop and
     a crop that could not be applied too. Last, an under-18 age whose nudity
     check failed: the rule fails closed.
+
+    *withheld* is the verdict on the row's file (``WithheldFiles.rows``), which
+    counts beside the row's own.
     """
-    if minor_exposed(result):
+    minor = minor_withheld_reason(result)
+    if "minor-exposed" in (minor, withheld):
         return "minor-exposed"
     if not result.passed:
         return result.reject_reason or "rejected"
-    if minor_unchecked(result):
-        return "minor-unchecked"
-    return None
+    return minor or withheld
 
 
 # Group keys a split can keep together (models.SplitGroup). A key of None makes
@@ -830,6 +840,7 @@ def plan_selection(
     embeddings: Mapping[str, Any] | None = None,
     gate: FaceSourceGate | None = None,
     references: Collection[str] | None = None,
+    withheld: Mapping[str, WithheldReason] | None = None,
 ) -> SelectionPlan:
     """The filter, cap, ranking and split for *req*: the one path select and export share.
 
@@ -839,11 +850,19 @@ def plan_selection(
     :func:`argus_curator.consent.face_source_gate` for the face-source preset
     (required with ``face_source.consent``). *references* are the scan's
     reference images (:func:`scan_references`, required with
-    ``req.exclude_references``). Raises :class:`SplitError` when
-    ``req.split`` cannot be made.
+    ``req.exclude_references``). *withheld* is the verdict on each row's file
+    (``WithheldFiles.rows``). Raises :class:`SplitError` when ``req.split``
+    cannot be made.
     """
     chosen, keep_reason = decide_selection(
-        results, req, diversity_weight, set_age=set_age, embeddings=embeddings, gate=gate, references=references
+        results,
+        req,
+        diversity_weight,
+        set_age=set_age,
+        embeddings=embeddings,
+        gate=gate,
+        references=references,
+        withheld=withheld,
     )
     split: dict[str, SplitPart] = {}
     if req.split is not None:
@@ -862,6 +881,7 @@ def decide_selection(
     embeddings: Mapping[str, Any] | None = None,
     gate: FaceSourceGate | None = None,
     references: Collection[str] | None = None,
+    withheld: Mapping[str, WithheldReason] | None = None,
 ) -> tuple[list[ImageResult], dict[str, str]]:
     """Return ``(selected_results, keep_reason_by_rel)`` for an export request.
 
@@ -871,7 +891,8 @@ def decide_selection(
     by ``req.diversity_weight`` or else *diversity_weight*).
 
     An under-18 face with a reported exposed score is rejected first, whatever
-    the request asked to keep. Any rejected image comes next: it is never kept,
+    the request asked to keep; *withheld* (``WithheldFiles.rows``) adds what the
+    other rows of the same file say. Any rejected image comes next: it is never kept,
     and its keep reason is its own ``reject_reason`` (``prefilter:nsfw`` and so on).
 
     With ``req.face_source`` the preset runs next (*set_age* is the scan's, for
@@ -904,7 +925,7 @@ def decide_selection(
 
     eligible: list[ImageResult] = []
     for r in results:
-        if (hard := hard_exclusion(r)) is not None:
+        if (hard := hard_exclusion(r, withheld.get(r.rel_path) if withheld else None)) is not None:
             keep_reason[r.rel_path] = hard
         elif r.rel_path in reference_set:
             keep_reason[r.rel_path] = "reference"

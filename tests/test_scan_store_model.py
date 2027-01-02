@@ -35,8 +35,8 @@ from argus_curator.models import (
     SpeechTargetProfile,
     TargetProfile,
 )
-from argus_curator.server.app import _MinorBlockList
 from argus_curator.store import ScanStore
+from argus_curator.withheld import WithheldFiles
 
 # "a.v2" sits beside "a": one scan's temp files and marker must never be taken for the other's.
 IDS = ("a", "b", "a.v2")
@@ -63,7 +63,7 @@ class ScanCache(RuleBasedStateMachine):
         self.folder = self.tmp / "src"
         self.folder.mkdir()
         self.store = ScanStore(self.cache)
-        self.blocks = _MinorBlockList(self.store, "frame")
+        self.blocks = WithheldFiles(self.store, "frame")
         # The model: each stored scan's rows, the scans still marked running, the rel_paths whose vectors are
         # held, and what the block list owes each scan file.
         self.rows: dict[str, set[str]] = {}
@@ -297,7 +297,7 @@ class ScanCache(RuleBasedStateMachine):
         damaged = any(kind != EXACT for kind, _ in self.owed.values())
         for rel in FILES:
             target = self.folder / rel
-            blocked = self.blocks.blocked(target)
+            blocked = self.blocks.reason(target) is not None
             owed = any(kind == EVERYTHING or str(target.resolve()) in paths for kind, paths in self.owed.values())
             if owed:
                 assert blocked, rel

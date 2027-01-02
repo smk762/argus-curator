@@ -1166,10 +1166,12 @@ def scan(
         # to: exporting would copy every file onto itself (SameFileError per
         # image) for a report-only run, so skip it and report no exported paths.
         from argus_curator.consent import ConsentRefused, face_source_gate
+        from argus_curator.withheld import WithheldFiles
 
         try:
             gate = face_source_gate(req, summary)
-            result = export_selection(summary, req) if dest is not None else None
+            withheld = WithheldFiles(ScanStore())
+            result = export_selection(summary, req, withheld=withheld) if dest is not None else None
         except ConsentRefused as exc:
             typer.echo(f"Error: consent refused: {exc}", err=True)
             raise typer.Exit(2) from exc
@@ -1185,6 +1187,7 @@ def scan(
                 embeddings=summary.embeddings,
                 gate=gate,
                 references=scan_references(summary),
+                withheld=withheld.rows(summary),
             )
             exported_paths = result.exported_paths if result is not None else {}
             write_report(summary.results, keep_reason, {r.rel_path for r in selected}, exported_paths, csv_out)

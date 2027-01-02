@@ -314,7 +314,7 @@ def test_scan_refuses_consent_before_transferring_files(
     def fake_gate(req: object, summary: object) -> None:
         raise consent.ConsentRefused("release revoked")
 
-    def fake_export(summary: object, req: object) -> None:
+    def fake_export(summary: object, req: object, **kwargs: object) -> None:
         exported.append(True)
         raise AssertionError("export_selection must not run when consent is refused")
 
