@@ -135,8 +135,6 @@ def _refuse_split_move(src: Path, dst: Path, rel_path: str, carry: bool, consent
     the export (``caption_url``), which writes ``<stem>.txt`` without looking.
     """
     refuse_replacing(src, dst)
-    if dst.is_symlink() and _same_entry(src, dst):
-        return  # moved onto itself, which transfer_one answers
     for name in _SIDECAR_NAMES:
         side, target = name(src), name(dst)
         if target.is_symlink():
