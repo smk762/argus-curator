@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Breaking for UIs:** `GET /image` and `GET /thumb` need `ARGUS_CURATOR_API_TOKEN` as a bearer token, by the rule writes
+  follow: `401` for a missing or wrong one, `503` with the variable unset off loopback, open on a loopback bind with
+  none set. Anyone who could reach the port could fetch the images a viewer blurs. A UI has to fetch images through its
+  own server, which adds the token (docs/adr/0017). The other reads still take none.
 - `GET /image` refuses, and `/thumb` blurs, an image with an age under 18 whose NudeNet check failed, as they already
   did for an exposed one. The original was still served, so a file too large for the nudity server got around the
   block. Images a prefilter dropped and scans already saved are covered.

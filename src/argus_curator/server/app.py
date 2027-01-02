@@ -19,10 +19,11 @@ Every route that isn't a read (any method but GET, HEAD, OPTIONS) needs
 dependency (cortex ``server.api_token``, docs/adr/0014). With the variable
 unset those routes answer 503 unless ``create_app(open_without_token=True)``,
 which ``serve`` passes only when it binds loopback. Curator has no ``/admin``
-route, so nothing is exempt. Reads stay open to whoever reaches the port, and
-every request, read or write, is refused unless its ``Host`` is an IP literal,
+route, so nothing is exempt. ``GET /image`` and ``/thumb`` take the same token by
+the same rule (docs/adr/0017). The other reads stay open to whoever reaches the
+port, and every request, read or write, is refused unless its ``Host`` is an IP literal,
 ``localhost``, or a name in ``ARGUS_CURATOR_TRUSTED_HOSTS``, so a DNS-rebound page
-cannot read the dataset either.
+cannot read them either.
 
 ``POST /scan/folder`` (and its stream) with ``target_profile.modality`` ``speech``
 scans the folder's WAV/FLAC clips instead (#186): rows in ``clips``, no export yet.
@@ -48,6 +49,7 @@ try:
     # behind its own [server] extra, so a stale cortex fails here too and must get the
     # same actionable message rather than a bare ModuleNotFoundError naming a package
     # the user never installed directly.
+    from argus_cortex.auth import bearer
     from argus_cortex.fs import PathRefused, safe_basename, safe_join
     from argus_cortex.gpu import aregistered
     from argus_cortex.limits import BadInput, TooLarge, read_body, read_upload
@@ -504,7 +506,8 @@ def _faces_from_bytes(data: bytes, body: bool = False) -> dict[str, Any]:
     return out
 
 
-# The service token every route that isn't a read needs (cortex ADR-0012, docs/adr/0014): the name is
+# The service token every route that isn't a read needs (cortex ADR-0012, docs/adr/0014), and the two reads that
+# send image bytes (docs/adr/0017): the name is
 # argus_cortex.peers.peer_token_env("curator"), so one suite-file line reaches curator and its callers.
 API_TOKEN_ENV = declared.API_TOKEN.name
 
@@ -534,8 +537,8 @@ def create_app(
     send as ``Host`` (reads and same-host writes). An IP literal or ``localhost``
     needs none. Any other ``Host`` is refused, which is what stops DNS rebinding.
 
-    Every route that isn't a read needs ``ARGUS_CURATOR_API_TOKEN`` as a bearer
-    token. With it unset they answer 503 unless *open_without_token*, which
+    Every route that isn't a read, and ``GET /image`` and ``/thumb``, needs
+    ``ARGUS_CURATOR_API_TOKEN`` as a bearer token. With it unset they answer 503 unless *open_without_token*, which
     ``serve`` passes only for a loopback bind; an embedder is closed by default.
     """
 
@@ -556,6 +559,16 @@ def create_app(
         # curator has no /admin route with a token of its own.
         dependencies=[Depends(api_token(declared.API_TOKEN, open_without_token=open_without_token))],
     )
+
+    # The app-wide check passes every GET. These hold the two that send image bytes to the same rule (docs/adr/0017):
+    # a viewer's veil hides nothing from a client that can ask for the file itself.
+    require_token = bearer(declared.API_TOKEN)
+
+    async def require_image_token(request: Request) -> None:
+        if api_token_required(declared.API_TOKEN, open_without_token):
+            await require_token(request)
+
+    image_read = [Depends(require_image_token)]
 
     if cors_origins is None:
         cors_origins = declared.csv(declared.CORS_ORIGINS) or None
@@ -718,8 +731,8 @@ def create_app(
             "speech_manifest_version": SPEECH_MANIFEST_VERSION,
             # The host-wide GPU lease curator takes on CUDA: "none", "lease" or "broker".
             "gpu_coordinator": gpu_coordinator().name,
-            # Whether a write (any method but GET/HEAD/OPTIONS) needs ARGUS_CURATOR_API_TOKEN now (docs/adr/0014),
-            # so a UI asks for the token before a refused write.
+            # Whether a write (any method but GET/HEAD/OPTIONS), GET /image and GET /thumb need
+            # ARGUS_CURATOR_API_TOKEN now (docs/adr/0014, 0017), so a UI asks for the token before a refusal.
             "api_token_required": api_token_required(declared.API_TOKEN, open_without_token),
         }
 
@@ -1458,7 +1471,7 @@ def create_app(
             body["rel_path"] = paths[0]
         return body
 
-    @app.get("/thumb")
+    @app.get("/thumb", dependencies=image_read)
     async def thumb(
         path: str = Query(..., description="image path relative to the scan/mount root"),
         scan_id: str | None = Query(None, description="resolve relative to this scan's folder"),
@@ -1493,7 +1506,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=f"cannot render thumb: {exc}") from exc
         return Response(content=data, media_type="image/webp")
 
-    @app.get("/image")
+    @app.get("/image", dependencies=image_read)
     async def image(
         path: str = Query(..., description="image path relative to the scan/mount root"),
         scan_id: str | None = Query(None, description="resolve relative to this scan's folder"),
