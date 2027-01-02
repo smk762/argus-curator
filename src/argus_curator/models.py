@@ -2520,7 +2520,9 @@ def _adjust_wire_schema(schema: dict) -> dict:
     ``target_profile`` is a tagged union at runtime (missing ``modality`` reads as
     image), but the generated ``oneOf`` matches both branches for ``{}``. ``anyOf``
     accepts that payload. Provenance's ``cleared`` / ``demo_ready`` are derived:
-    input drops them, so they are not required.
+    input drops them, so they are not required. A ``ConsentCheck`` gives a reason
+    exactly when it is not eligible, and an ``ExportRequest``'s ``speech`` names where
+    the clips came from (``SpeechSelection`` alone does not: a select needs no source).
     """
     defs = schema.get("$defs", {})
     prov = defs.get("Provenance")
@@ -2547,6 +2549,31 @@ def _adjust_wire_schema(schema: dict) -> dict:
                     "held_out_fraction": {"type": "number"},
                 },
             },
+        ]
+    check = defs.get("ConsentCheck")
+    if isinstance(check, dict):
+        check["oneOf"] = [
+            {"properties": {"eligible": {"const": True}, "reason": {"type": "null"}}},
+            {"properties": {"eligible": {"const": False}, "reason": {"type": "string"}}},
+        ]
+    export = defs.get("ExportRequest")
+    if isinstance(export, dict):
+        corpus, record = ("corpus", "license"), ("consent_record", "consent_delivery")
+        export["properties"]["speech"]["anyOf"] = [
+            {
+                "$ref": "#/$defs/SpeechSelection",
+                "oneOf": [
+                    {
+                        "required": list(named),
+                        "properties": {
+                            **{field: {"type": "string"} for field in named},
+                            **{field: {"type": "null"} for field in other},
+                        },
+                    }
+                    for named, other in ((corpus, record), (record, corpus))
+                ],
+            },
+            {"type": "null"},
         ]
     for model_name in ("ScanRequest", "ScanSummary"):
         model = defs.get(model_name)

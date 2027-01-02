@@ -216,14 +216,18 @@ def test_a_failure_between_the_two_writes_leaves_the_file_withheld(
     assert site.image() == 403
 
 
-def test_a_link_since_pointed_elsewhere_keeps_the_verdict_on_the_file_it_was_read_from(site: Site) -> None:
+def test_deleting_a_link_since_pointed_elsewhere_keeps_both_its_files_withheld(site: Site) -> None:
+    """A row withholds the file the scan read and the file its path leads to now. Deleting it releases neither."""
     link = site.link("link.png")
     site.scan("age")
-    Image.new("RGB", (64, 64)).save(site.root / "other.png")
+    for name in ("other.png", "unrelated.png"):  # neither is in the scan
+        Image.new("RGB", (64, 64)).save(site.root / name)
     link.unlink()
     link.symlink_to("other.png")
+    files = ("original.png", "other.png", "unrelated.png")
+    assert [site.image(name) for name in files] == [403, 403, 200]
     assert site.delete("link.png").status_code == 200
-    assert site.image() == 403 and site.image("other.png") == 403
+    assert [site.image(name) for name in files] == [403, 403, 200]
 
 
 def test_a_link_out_of_the_root_is_refused_and_changes_nothing(site: Site, tmp_path: Path) -> None:

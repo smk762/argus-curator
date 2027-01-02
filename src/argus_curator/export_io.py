@@ -17,9 +17,11 @@ import secrets
 import shutil
 import stat
 import tempfile
+import threading
 import unicodedata
 from collections import Counter
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -36,6 +38,18 @@ ProgressFn = Callable[[dict[str, Any]], None]
 MANIFEST_NAME = "manifest.jsonl"
 REPORT_NAME = "curation_report.csv"
 RUN_STATS_NAME = "run_stats.json"
+
+# Held from a move's check of its destination until the file is there. Two exports into one
+# folder run on two server threads, and a rename replaces whatever landed since the check.
+_MOVE_LOCK = threading.RLock()
+
+
+def move_lock(mode: ExportMode) -> AbstractContextManager[object]:
+    """What an export holds around one item: under ``move`` no other move in this process runs meanwhile.
+
+    Re-entrant, so an item's checks, its sidecars and :func:`transfer_one` can share it.
+    """
+    return _MOVE_LOCK if mode == "move" else nullcontext()
 
 
 def _norm_name(name: str) -> str:
@@ -186,6 +200,22 @@ def refuse_replacing_text(text: str, dst: Path) -> None:
         raise MoveConflict(dst)
 
 
+def _drop_source(src: Path, dst: Path, created: bool) -> None:
+    """End a move whose copy is at *dst* by removing *src*.
+
+    When *src* can't be removed, the copy is taken back (unless *dst* was there before,
+    not *created* by this move) and the error raised: the move failed, and a retry starts clean.
+    """
+    try:
+        src.unlink()
+    except OSError:
+        if not os.path.lexists(src):
+            return  # gone after all: a network mount can report a finished unlink as failed
+        if created:
+            dst.unlink(missing_ok=True)
+        raise
+
+
 def _move_file(src: Path, dst: Path) -> None:
     """Move *src* to *dst*; one that fails leaves nothing new at *dst*.
 
@@ -193,11 +223,13 @@ def _move_file(src: Path, dst: Path) -> None:
     part of the file there, which every retry then refused to replace.
     """
     try:
-        os.rename(src, dst)
+        # Not os.rename: on Windows that refuses a dst that exists, on another volume too, so never says EXDEV.
+        os.replace(src, dst)
         return
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise  # only EXDEV means another filesystem; other errors should fail immediately
+    created = not os.path.lexists(dst)
     tmp = dst.with_name(f".{secrets.token_hex(8)}.tmp")  # no dst.name: it may already be as long as a name can be
     try:
         shutil.copy2(src, tmp)
@@ -205,15 +237,21 @@ def _move_file(src: Path, dst: Path) -> None:
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
-    src.unlink()
+    _drop_source(src, dst, created)
 
 
 def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
     """Put *src* at *dst* by *mode*, never deleting the source it was to copy or link.
 
     ``copy`` and ``symlink`` replace a file already at *dst*. ``move`` replaces only a
-    link or a file with the same bytes (:func:`refuse_replacing`).
+    link or a file with the same bytes (:func:`refuse_replacing`), and no other move
+    lands between that check and the transfer (:func:`move_lock`).
     """
+    with move_lock(mode):
+        _transfer(src, dst, mode)
+
+
+def _transfer(src: Path, dst: Path, mode: ExportMode) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     # A source that is itself a link may be dst (dest == source folder, or a parent
     # symlink): unlinking dst would delete it. Left alone, copy2 refuses it as the
@@ -248,7 +286,7 @@ def transfer_one(src: Path, dst: Path, mode: ExportMode) -> None:
             except BaseException:
                 tmp.unlink(missing_ok=True)
                 raise
-            src.unlink()
+            _drop_source(src, dst, created=True)  # refuse_replacing lets a link replace no file
         else:
             _move_file(src, dst)
     elif mode == "symlink":

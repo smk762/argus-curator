@@ -44,9 +44,9 @@ def csv(setting: Setting) -> list[str]:
 # ── Server ───────────────────────────────────────────────────────────
 API_TOKEN = _curator(
     "API_TOKEN",
-    "Bearer token every write route needs (scan, select, faces, upload, delete, export, cancel, purge):\n"
+    "Bearer token every write route (scan, select, faces, upload, delete, export, cancel, purge), /image and /thumb need:\n"
     "`Authorization: Bearer <token>`. REQUIRED for Docker: the container binds 0.0.0.0, so with it unset those\n"
-    "routes answer 503, even with the port published on 127.0.0.1 only. Reads (GET) need none. Callers\n"
+    "routes answer 503, even with the port published on 127.0.0.1 only. Other reads (GET) need none. Callers\n"
     "(argus-studio, argus-cull, argus-mint, argus-mask) send the same value; the suite file is the place for it\n"
     "when they share a host. Host .env or the suite file only. Make one with `openssl rand -hex 32`.",
     secret=True,
@@ -122,8 +122,8 @@ PORT = Setting("CURATOR_PORT", "Host port the API is published on.", default="81
 BIND = Setting(
     "CURATOR_BIND",
     "Host address the port is published on. Loopback by default, since the API writes to and deletes from the\n"
-    "dataset; 0.0.0.0 publishes it on the LAN for a UI or peer on another host. Reads need no token: anyone who can\n"
-    "reach the port can then list the scans and view the images.",
+    "dataset; 0.0.0.0 publishes it on the LAN for a UI or peer on another host. /image and /thumb need the token,\n"
+    "the other reads don't: publish it to trusted hosts only.",
     default="127.0.0.1",
     section=_DOCKER,
 )

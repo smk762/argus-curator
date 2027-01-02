@@ -89,13 +89,13 @@ def _missing_required(value: object, schema: dict, defs: dict, path: str = "$") 
     """Paths where *value* lacks a key its schema requires (a small subset of JSON Schema)."""
     if "$ref" in schema:
         return _missing_required(value, defs[schema["$ref"].rsplit("/", 1)[-1]], defs, path)
+    out: list[str] = []
     for key in ("anyOf", "oneOf"):
         if key in schema:  # only a branch whose type matches the value can decide
             branches = [b for b in schema[key] if _type_matches(value, b, defs)]
             if not branches:
                 return [f"{path} (matches no {key} branch)"]
-            return min((_missing_required(value, b, defs, path) for b in branches), key=len)
-    out: list[str] = []
+            out += min((_missing_required(value, b, defs, path) for b in branches), key=len)
     if isinstance(value, dict):
         out += [f"{path}.{name}" for name in schema.get("required", []) if name not in value]
         for name, sub in schema.get("properties", {}).items():
@@ -254,3 +254,39 @@ def test_split_config_schema_requires_exactly_one_of_held_out_or_fraction() -> N
 def test_provenance_schema_accepts_documented_licence_alias() -> None:
     defs = wire_schema()["$defs"]
     assert _schema_matches({"kind": "stock", "source": "agency", "licence": "CC-BY-4.0"}, defs["Provenance"], defs)
+
+
+def test_a_consent_check_gives_a_reason_exactly_when_it_is_not_eligible() -> None:
+    from datetime import UTC, datetime
+
+    from argus_curator.models import ConsentCheck
+
+    defs = wire_schema()["$defs"]
+
+    def valid(**verdict: object) -> bool:
+        check = ConsentCheck(record="consent.json", checked_at=datetime.now(UTC), max_distance=0.4, **verdict)
+        return _schema_matches(check.model_dump(mode="json"), defs["ConsentCheck"], defs)
+
+    assert valid(eligible=True) and valid(eligible=False, reason="missing")
+    assert not valid(eligible=True, reason="missing") and not valid(eligible=False)
+
+
+def test_an_export_request_schema_wants_a_speech_source_as_the_export_does() -> None:
+    """Every ``speech`` the models take, judged by the schema as ``provenance_problem`` judges it."""
+    from argus_curator.models import ExportRequest
+    from argus_curator.speech_export import provenance_problem
+
+    defs = wire_schema()["$defs"]
+    corpus = {"corpus": "Common Voice pt", "license": "CC0-1.0"}
+    record = {"consent_record": "consent.json", "consent_delivery": "read speech"}
+    for speech in (corpus, record, {**corpus, "consent_record": None}, {"speakers": ["s1"]}, {}):
+        req = {"dest": "out", "speech": speech}
+        refused = provenance_problem(ExportRequest.model_validate(req)) is not None
+        assert _schema_matches(req, defs["ExportRequest"], defs) is not refused, speech
+    for speech in ({"corpus": "x"}, {"consent_record": "consent.json"}, {**corpus, **record}):
+        assert not _schema_matches({"dest": "out", "speech": speech}, defs["ExportRequest"], defs), speech
+
+    # An image export has no speech part, and a select needs no source.
+    assert _schema_matches({"dest": "out"}, defs["ExportRequest"], defs)
+    assert _schema_matches({"dest": "out", "speech": None}, defs["ExportRequest"], defs)
+    assert _schema_matches({"speech": {"speakers": ["s1"]}}, defs["SelectRequest"], defs)

@@ -747,7 +747,7 @@ def test_copy_mode_resolves_source_symlink_pointing_through_dst(tmp_path: Path) 
 def test_move_file_does_not_fall_back_to_copy_on_non_exdev_oserror(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_move_file must re-raise non-EXDEV OSError from os.rename without calling shutil.copy2."""
+    """_move_file must re-raise non-EXDEV OSError from os.replace without calling shutil.copy2."""
     import errno as errno_mod
 
     from argus_curator.export_io import _move_file
@@ -765,7 +765,7 @@ def test_move_file_does_not_fall_back_to_copy_on_non_exdev_oserror(
         nonlocal copied
         copied = True
 
-    monkeypatch.setattr(os, "rename", fail_eacces)
+    monkeypatch.setattr(os, "replace", fail_eacces)
     monkeypatch.setattr(shutil, "copy2", spy_copy2)
 
     with pytest.raises(OSError) as exc_info:

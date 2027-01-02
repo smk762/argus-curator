@@ -159,10 +159,12 @@ argus-curator serve --cors --port 8101 --source-root /data/images --export-root 
 ```
 
 Scans and exports then run over HTTP (`POST /scan/folder`, `POST /export`);
-see the [HTTP API](docs/http-api.md). Every write (any method but `GET`, `HEAD`, `OPTIONS`) needs
+see the [HTTP API](docs/http-api.md). Every write (any method but `GET`, `HEAD`, `OPTIONS`), `GET /image` and `GET /thumb` need
 `ARGUS_CURATOR_API_TOKEN` as a bearer token on a server that isn't bound to loopback, the Docker image included: with
-it unset those routes answer `503` ([API token](docs/http-api.md#api-token)). Loopback stays open for writes when
-the token is unset, which is [ADR 0014](docs/adr/0014-require-a-service-token-for-write-routes-off-loopback.md).
+it unset those routes answer `503` ([API token](docs/http-api.md#api-token)). Loopback stays open when
+the token is unset ([ADR 0014](docs/adr/0014-require-a-service-token-for-write-routes-off-loopback.md),
+[ADR 0017](docs/adr/0017-require-the-service-token-for-image-reads.md)). The other reads (scan results, folder names)
+take no token, so don't make port 8101 reachable beyond hosts you trust.
 `--cors` allow-lists the localhost dev frontend; it does not authenticate writes, and a cross-site write is still
 refused. Every request is also refused unless its `Host` is an IP literal, `localhost`, or a `--trusted-host`
 name, so a DNS-rebinding page cannot read or write a loopback server. Each uploaded file is capped at

@@ -39,7 +39,11 @@ SCAN = {"folder": "", "config": {"blur_threshold": 0.0, "cluster_distance": -1},
 
 
 class Site:
-    """Three plain noise images behind a server whose fake checks flag the rel_paths in *young*."""
+    """Three plain noise images behind a server with fake checks.
+
+    The age check reads the rel_paths in *young* as 9 and every other as 40. The nudity check reports
+    every image while *exposed* is set, adults too, so *young* alone decides what the rule withholds.
+    """
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.root, self.out, self.cache = tmp_path / "set", tmp_path / "out", tmp_path / "cache"

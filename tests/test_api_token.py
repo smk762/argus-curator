@@ -15,6 +15,7 @@ import httpx
 import pytest
 from argus_cortex import peers
 from argus_cortex.server import DEFAULT_BIND, READ_METHODS
+from PIL import Image
 from structlog.testing import capture_logs
 
 from argus_curator import bodypose, declared, export
@@ -124,7 +125,46 @@ def test_every_write_route_needs_the_token_once_it_is_set(
             assert right.status_code not in (401, 503), (method, path, right.status_code)
 
 
-def test_reads_need_no_token(tmp_path: Path) -> None:
+IMAGE_READS = [("/image", {"path": "p.png"}), ("/thumb", {"path": "p.png"})]
+
+
+def _image_app(tmp_path: Path, **kwargs: object):
+    Image.new("RGB", (64, 64), (10, 20, 30)).save(tmp_path / "p.png")
+    return _app(tmp_path, **kwargs)
+
+
+def test_image_reads_are_closed_without_a_token_off_loopback(tmp_path: Path) -> None:
+    """ADR 0017: a source image or its thumbnail is not served to whoever reaches the port."""
+    with TestClient(_image_app(tmp_path)) as client:
+        for path, params in IMAGE_READS:
+            resp = client.get(path, params=params)
+            assert resp.status_code == 503, (path, resp.status_code)
+            assert API_TOKEN_ENV in resp.text
+
+
+@pytest.mark.parametrize("open_without_token", [False, True])
+def test_image_reads_need_the_token_once_it_is_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, open_without_token: bool
+) -> None:
+    monkeypatch.setenv(API_TOKEN_ENV, TOKEN)
+    with TestClient(_image_app(tmp_path, open_without_token=open_without_token)) as client:
+        for path, params in IMAGE_READS:
+            missing = client.get(path, params=params)
+            wrong = client.get(path, params=params, headers={"Authorization": "Bearer not-the-token"})
+            assert missing.status_code == wrong.status_code == 401, path
+            assert not missing.headers["content-type"].startswith("image/")
+            right = client.get(path, params=params, headers={"Authorization": f"Bearer {TOKEN}"})
+            assert right.status_code == 200, (path, right.text)
+            assert right.headers["content-type"].startswith("image/")
+
+
+def test_a_loopback_app_with_no_token_serves_images(tmp_path: Path) -> None:
+    with TestClient(_image_app(tmp_path, open_without_token=True)) as client:
+        for path, params in IMAGE_READS:
+            assert client.get(path, params=params).status_code == 200, path
+
+
+def test_other_reads_need_no_token(tmp_path: Path) -> None:
     with TestClient(_app(tmp_path)) as client:
         for path in ("/health", "/scans", "/detectors", "/guard/policies"):
             assert client.get(path).status_code == 200, path

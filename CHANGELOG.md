@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Breaking for UIs:** `GET /image` and `GET /thumb` need `ARGUS_CURATOR_API_TOKEN` as a bearer token, by the rule writes
+  follow: `401` for a missing or wrong one, `503` with the variable unset off loopback, open on a loopback bind with
+  none set. Anyone who could reach the port could fetch the images a viewer blurs. A UI has to fetch images through its
+  own server, which adds the token (docs/adr/0017). The other reads still take none.
 - `GET /image` refuses, and `/thumb` blurs, an image with an age under 18 whose NudeNet check failed, as they already
   did for an exposed one. The original was still served, so a file too large for the nudity server got around the
   block. Images a prefilter dropped and scans already saved are covered.
@@ -21,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `GET /thumb` renders four thumbnails at a time and the rest wait, so a burst of requests can't take every core. It
   sends an `ETag`, and answers 304 without decoding the image when the browser already has that thumbnail.
+- The wire schema states two rules the server already keeps: a `ConsentCheck` has a `reason` exactly when it is not
+  `eligible`, and an `ExportRequest` with `speech` names its source (`corpus` and `license`, or `consent_record` and
+  `consent_delivery`).
 - A file another saved scan withholds is taken out after the cap and the split, and nothing takes its place. A scan
   saved between the `train` and the `held_out` export no longer moves other images from one part to the other. A part
   whose images are all withheld is a 400.
@@ -34,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Two move exports into one folder at the same time can no longer replace each other's file, whose source was already
+  gone. Within one server (or process), a move's check of its destination and its transfer now happen as one step.
+- A move across filesystems whose source can't be removed (a read-only folder) takes its copy back. It was counted as
+  skipped with the copy left at the destination, for a speech clip without its transcript.
+- On Windows, a move onto a file with the same bytes replaces it instead of failing.
 - `POST /scan/{id}/delete` on a symlink's row deletes the link, not the file it points to. An under-18 verdict on the
   link's row stays with that file, as `carried_verdict` on its rows.
 - A save of a scan still being written when the scan is deleted or purged no longer brings it back, and an older save no
