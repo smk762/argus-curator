@@ -1043,6 +1043,21 @@ class BodyPoseLabels(BaseModel):
     facing: BodyFacing
 
 
+# The under-18 rule's two modes (see selection.minor_exposed).
+MinorExposedMode = Literal["frame", "overlap"]
+
+
+class CarriedVerdict(BaseModel):
+    """What the under-18 rule said of a deleted link's row, kept on the rows of the file it pointed to."""
+
+    model_config = RESPONSE_ONLY
+
+    # The modes under which the link's row was exposed.
+    exposed: list[MinorExposedMode] = Field(default_factory=list)
+    # The link's row had an under-18 age and a failed nudity check.
+    unchecked: bool = False
+
+
 class ImageResult(BaseModel):
     """Per-image curation record — superset of imogen's scanner output.
 
@@ -1134,6 +1149,9 @@ class ImageResult(BaseModel):
     # rule excludes it whatever they say (selection.hard_exclusion), and the
     # server does not serve it (selection.minor_withheld).
     nudenet_failed: bool = False
+    # The under-18 verdict of a deleted link to this same file (scanner.carry_withheld).
+    # It counts beside this row's own readings. None = no link's verdict was carried.
+    carried_verdict: CarriedVerdict | None = None
     # SingGuard policy verdict (None = not checked, or the check failed).
     guard: GuardResult | None = None
     # Only when GuardConfig.variants ran: every policy's verdict by name, the
@@ -2286,6 +2304,7 @@ class ExportResult(BaseModel):
     # What the selection *chose*, before transfer. A file here can still be
     # missing from exported_paths — its source vanished, or the transfer failed
     # — so this is not a record of what landed. Use exported_paths for that.
+    # A file the under-18 rule came to withhold during the export is not here; skipped counts it.
     selected_rel_paths: list[str] = Field(default_factory=list)
     # rel_path -> path actually written under dest (posix, relative), only for
     # transfers that succeeded — the same mapping the manifest rows carry, so
@@ -2322,6 +2341,10 @@ class ExportResult(BaseModel):
     speech_manifest_version: str = SPEECH_MANIFEST_VERSION
     # Speech: the <stem>.txt transcripts written beside the exported clips.
     transcripts_written: int = 0
+
+
+# The keep reasons of a file the under-18 rule withholds (selection.minor_withheld_reason).
+WithheldReason = Literal["minor-exposed", "minor-unchecked"]
 
 
 class SelectRow(BaseModel):
@@ -2501,8 +2524,30 @@ def _adjust_wire_schema(schema: dict) -> dict:
     """
     defs = schema.get("$defs", {})
     prov = defs.get("Provenance")
-    if isinstance(prov, dict) and isinstance(prov.get("required"), list):
-        prov["required"] = [name for name in prov["required"] if name not in {"cleared", "demo_ready"}]
+    if isinstance(prov, dict):
+        if isinstance(prov.get("required"), list):
+            prov["required"] = [name for name in prov["required"] if name not in {"cleared", "demo_ready"}]
+        props = prov.get("properties")
+        if isinstance(props, dict) and "license" in props and "licence" not in props:
+            props["licence"] = {"default": "", "title": "Licence", "type": "string"}
+    split = defs.get("SplitConfig")
+    if isinstance(split, dict):
+        split["oneOf"] = [
+            {
+                "required": ["held_out"],
+                "properties": {
+                    "held_out": {"type": "integer"},
+                    "held_out_fraction": {"type": "null"},
+                },
+            },
+            {
+                "required": ["held_out_fraction"],
+                "properties": {
+                    "held_out": {"type": "null"},
+                    "held_out_fraction": {"type": "number"},
+                },
+            },
+        ]
     for model_name in ("ScanRequest", "ScanSummary"):
         model = defs.get(model_name)
         if not isinstance(model, dict):

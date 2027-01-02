@@ -41,6 +41,7 @@ from argus_curator.models import (
     SEMANTIC_DUPLICATES_NEED_EMBEDDINGS,
     SUPPORTED_EXTS,
     ZERO_SHOT_NEEDS_EMBEDDINGS,
+    CarriedVerdict,
     ConsentConfig,
     CropConfig,
     EmbeddingConfig,
@@ -570,6 +571,65 @@ def recount_identities(clusters: list[FaceCluster], results: list[ImageResult]) 
         kept.append(cluster)
     kept.sort(key=lambda c: -c.size)
     return kept
+
+
+def carry_withheld(summary: ScanSummary, rel_path: str, entry: Path, root: Path) -> bool:
+    """Before *entry*, the file of row *rel_path*, is deleted: keep its under-18 verdict with the file it points to.
+
+    ``/image`` and ``/thumb`` withhold a file through every row that leads to it,
+    so dropping a link's row would take its verdict away from a file that stays.
+    The verdict goes on every other row of that file, and a file with no row of
+    its own gets the link's, so it can still be seen and deleted. True when
+    *summary* changed: save it before the link goes.
+
+    A row that is a file of its own has nothing to carry. Raises ``ValueError``
+    when the file that stays is outside *root*, where no row can name it.
+    """
+    from argus_curator.selection import MINOR_EXPOSED_MODES, minor_exposed, minor_unchecked
+
+    row = next((r for r in summary.results if r.rel_path == rel_path), None)
+    if row is None:
+        return False
+    verdict = CarriedVerdict(
+        exposed=[mode for mode in MINOR_EXPOSED_MODES if minor_exposed(row, mode)],  # type: ignore[arg-type]
+        unchecked=minor_unchecked(row),
+    )
+    if not verdict.exposed and not verdict.unchecked:
+        return False
+    folder, base = Path(summary.folder), Path(os.path.realpath(root))
+
+    def files_of(r: ImageResult) -> set[Path]:
+        # Where the scan found the file, and where the row leads now: the two the block list reads.
+        return {Path(os.path.realpath(raw)) for raw in (r.abs_path, str(folder / r.rel_path))}
+
+    changed = False
+    for target in sorted(files_of(row) - {entry}):
+        if not target.exists():
+            continue
+        if not entry.is_symlink() and os.path.samefile(target, entry):
+            continue  # the same file under another mount: it goes with the entry
+        own = target.relative_to(base).as_posix()
+        others = [r for r in summary.results if r is not row and target in files_of(r)]
+        for other in others:
+            exposed = [mode for mode in MINOR_EXPOSED_MODES if minor_exposed(other, mode)]  # type: ignore[arg-type]
+            unchecked = minor_unchecked(other)
+            if set(verdict.exposed) <= set(exposed) and (unchecked or not verdict.unchecked):
+                continue
+            had = other.carried_verdict or CarriedVerdict()
+            other.carried_verdict = CarriedVerdict(
+                exposed=sorted({*had.exposed, *verdict.exposed}), unchecked=had.unchecked or verdict.unchecked
+            )
+            changed = True
+        if all(r.rel_path != own for r in summary.results):
+            stand_in = row.model_copy(
+                update={"rel_path": own, "abs_path": str(target), "carried_verdict": verdict}, deep=True
+            )
+            summary.results.append(stand_in)
+            if rel_path in summary.embeddings:
+                summary.embeddings[own] = summary.embeddings[rel_path]
+            drop_results(summary, ())  # the counts and groups now include it
+            changed = True
+    return changed
 
 
 def drop_results(summary: ScanSummary, gone: Collection[str]) -> None:

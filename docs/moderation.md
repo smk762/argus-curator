@@ -50,7 +50,12 @@ upload or moderation queue.
 One exclusion is not a filter you choose. When MiVOLO reads any face or body
 in the image as under 18 and NudeNet (or EraX) gives it an exposed score of at
 least 0.2, the image is never kept or exported, whatever the request says, a
-named `selection` included. Its keep reason is `minor-exposed`. The server also
+named `selection` included. Its keep reason is `minor-exposed`. Viewing, selection
+and export (the CLI's too) share one answer per file, read from every saved scan,
+so a row can be left out for a reason another scan found. A saved scan that can't
+be read holds back every file it may name (`minor-unchecked`) until it is fixed or
+deleted. An export asks again before each file: one withheld since it started is not
+transferred, and counts in `skipped`. The server also
 refuses to serve the original file (`GET /image`), and lets `POST
 /scan/{id}/delete` remove it without `--allow-delete`.
 
@@ -62,6 +67,10 @@ original file and `/thumb` blurs it, also when a prefilter dropped the image. To
 clear it, scan again with a check that succeeds and delete the old scan: every
 saved scan counts. Deleting the file still needs `--allow-delete`. A scan that did
 not run NudeNet has no failed checks, and this rule excludes nothing in it.
+
+The verdict belongs to the file, not to one row. When a link's row is deleted, the
+file it pointed to stays, and keeps the verdict (`carried_verdict` on its rows): it
+is still not served, kept or exported, and can be deleted by the same rule.
 
 Ages come from every face (MiVOLO, with or without the body) and from people
 found with no face (body-only MiVOLO). A FairFace age bracket does not count.
@@ -80,6 +89,26 @@ adult is excluded too. Set `overlap` to get the rule curator used up to
 0.15.1. Any other value is refused: `scan` and `serve` exit with status 2 and the
 server does not start, rather than falling back to either rule. `GET /health`
 reports the rule in use as `minor_exposed`.
+
+### Files held back by another scan
+
+`keep_reason` says why an image is left out, not which scan says so. The CLI prints
+the file of each saved scan that holds images back, and the server logs their ids
+(`rows_withheld_by_other_scans`).
+
+- **A scan is running.** Until its nudity check has answered for an image with an age
+  under 18, that image counts as `minor-unchecked`, for the exports of finished scans
+  too. Export again when the scan has finished.
+- **An older scan is out of date**, for example the file was replaced since. Scan
+  again, then delete the old scan: `DELETE /scan/{scan_id}`, or from a shell remove
+  its `<scan_id>.json` from the scan store (`ARGUS_CURATOR_CACHE_DIR`, by default
+  `~/.cache/argus_curator/scans`).
+- **A saved scan can't be read.** It holds back the files it names, or every file when
+  it names none. If nothing is left to export, the export is refused, names the scan,
+  and leaves the destination as it was. Restore that file, or delete it in the same way
+  and scan its folder again, so its images are checked.
+- **The scan store can't be read.** It holds everything back until its permissions are
+  fixed.
 
 ## Limits: read before relying on it for moderation
 

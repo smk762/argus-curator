@@ -46,6 +46,33 @@
       "title": "BodyPoseLabels",
       "type": "object"
     },
+    "CarriedVerdict": {
+      "description": "What the under-18 rule said of a deleted link's row, kept on the rows of the file it pointed to.",
+      "properties": {
+        "exposed": {
+          "items": {
+            "enum": [
+              "frame",
+              "overlap"
+            ],
+            "type": "string"
+          },
+          "title": "Exposed",
+          "type": "array"
+        },
+        "unchecked": {
+          "default": false,
+          "title": "Unchecked",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "exposed",
+        "unchecked"
+      ],
+      "title": "CarriedVerdict",
+      "type": "object"
+    },
     "ClipResult": {
       "description": "Per-clip record of a speech scan, keyed by ``rel_path`` like :class:`ImageResult`.\n\nA measurement is ``None`` when the scan never got to it (the clip could not\nbe decoded, or the check was not asked for). The corpus labels\n(``speaker``, ``accent``, ``language``, ``age``) are copied verbatim from\nthe corpus metadata, never estimated.",
       "properties": {
@@ -2902,6 +2929,17 @@
           "title": "Artifact Score",
           "type": "number"
         },
+        "carried_verdict": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CarriedVerdict"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "consent": {
           "anyOf": [
             {
@@ -3424,6 +3462,7 @@
         "erax",
         "erax_filled",
         "nudenet_failed",
+        "carried_verdict",
         "guard",
         "guard_variants",
         "crop",
@@ -4297,6 +4336,11 @@
             "curated"
           ],
           "title": "Kind",
+          "type": "string"
+        },
+        "licence": {
+          "default": "",
+          "title": "Licence",
           "type": "string"
         },
         "license": {
@@ -6533,6 +6577,34 @@
     },
     "SplitConfig": {
       "description": "A deterministic train/held-out split of the kept images (#183).\n\nSet exactly one of ``held_out`` (images) or ``held_out_fraction``. Whole\ngroups (``group_by``) go to one part, never both; a group that would take\nthe held-out part past its target is skipped, so the held-out count can\nfall short of it, never exceed it. Both parts must end up non-empty.\n\n``method`` \"spread\" takes held-out groups evenly through the ranking, so\nthe held-out images are as good as the training ones (argus-mint's rule);\n\"random\" shuffles the groups with ``seed``. The same request on the same\nscan always gives the same split.",
+      "oneOf": [
+        {
+          "properties": {
+            "held_out": {
+              "type": "integer"
+            },
+            "held_out_fraction": {
+              "type": "null"
+            }
+          },
+          "required": [
+            "held_out"
+          ]
+        },
+        {
+          "properties": {
+            "held_out": {
+              "type": "null"
+            },
+            "held_out_fraction": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "held_out_fraction"
+          ]
+        }
+      ],
       "properties": {
         "group_by": {
           "default": "image",

@@ -52,12 +52,15 @@ from argus_curator.models import (
     SplitPart,
 )
 from argus_curator.selection import (
+    Held,
     consent_set_problem,
     hard_exclusion,
+    hold_back,
     plan_selection,
     primary_face,
     scan_references,
 )
+from argus_curator.withheld import ScansUnreadable, WithheldFiles, open_default_store
 
 logger = structlog.get_logger()
 
@@ -96,13 +99,26 @@ def _sidecar_users(results: list[ImageResult]) -> Counter[Path]:
     return users
 
 
+def _scrub_provenance(node: object, provenance: Provenance | None) -> None:
+    if isinstance(node, dict):
+        if "provenance" in node:
+            if provenance is None:
+                raise ValueError("its sidecar names a provenance the consent hold does not cover")
+            node["provenance"] = provenance.model_dump(mode="json")
+        for key, val in node.items():
+            if key != "provenance":
+                _scrub_provenance(val, provenance)
+    elif isinstance(node, list):
+        for item in node:
+            _scrub_provenance(item, provenance)
+
+
 def _pseudonymised(side: Path, provenance: Provenance | None) -> str:
     """The ``<stem>.json`` *side* as a consented export writes it, its ``provenance`` swapped for *provenance*."""
     data = json.loads(side.read_text(encoding="utf-8"))
-    if isinstance(data, dict) and "provenance" in data:
-        if provenance is None:
-            raise ValueError("its sidecar names a provenance the consent hold does not cover")
-        data["provenance"] = provenance.model_dump(mode="json")
+    if not isinstance(data, dict):
+        raise ValueError("consented sidecar JSON must be an object")
+    _scrub_provenance(data, provenance)
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
@@ -135,8 +151,6 @@ def _refuse_split_move(src: Path, dst: Path, rel_path: str, carry: bool, consent
     the export (``caption_url``), which writes ``<stem>.txt`` without looking.
     """
     refuse_replacing(src, dst)
-    if dst.is_symlink() and _same_entry(src, dst):
-        return  # moved onto itself, which transfer_one answers
     for name in _SIDECAR_NAMES:
         side, target = name(src), name(dst)
         if target.is_symlink():
@@ -734,11 +748,19 @@ def _lens_refusal(host: str, status: int, sent_token: bool) -> str:
     return f"{host} answered {status}"
 
 
+def refuse_unreadable(left: list[ImageResult], held: dict[str, Held]) -> None:
+    """Raise :class:`ScansUnreadable` when nothing is *left* to export and an unreadable scan is part of why."""
+    if not left and (scans := {h.scan for h in held.values() if not h.readable}):
+        raise ScansUnreadable.by(scans)
+
+
 def export_selection(
     summary: ScanSummary,
     req: ExportRequest,
     progress: ProgressFn | None = None,
     moved: list[str] | None = None,
+    withheld: WithheldFiles | None = None,
+    decisions: dict[str, str] | None = None,
 ) -> ExportResult:
     """Select per the request, transfer files, and write the manifest/report.
 
@@ -750,6 +772,16 @@ def export_selection(
     source. It is filled as the export goes, so a caller still learns what moved
     when a later step raises (a full disk while writing the report) and no
     :class:`ExportResult` comes back.
+
+    *withheld* is the under-18 rule's answer per file, read from every saved scan
+    (the default store's when not given). It decides the selection, and is asked
+    again before each transfer: a file a scan saved meanwhile withholds stays
+    where it is, is counted in ``skipped`` and gets its keep reason. Raises
+    :class:`ScansUnreadable`, leaving *dest* as it was, when a scan that can't be
+    read holds back all there was to export.
+
+    *decisions* collects every row's keep reason (empty: kept) as the export
+    settled it, for a caller that writes its own report.
     """
     if summary.is_speech:
         # A speech scan's clips get their own rows (SpeechManifestRow) in their own file (#187).
@@ -757,7 +789,11 @@ def export_selection(
 
         return export_speech(summary, req, progress=progress, moved=moved)
     results = summary.results
+    if withheld is None:
+        withheld = WithheldFiles(open_default_store())
+    blocked = withheld.rows(summary)
     split: dict[str, SplitPart] = {}
+    dropped: dict[str, Held] = {}  # what was chosen, but its file is withheld
     gate: FaceSourceGate | None = None
 
     if req.selection is not None:
@@ -775,6 +811,7 @@ def export_selection(
             r.rel_path: hard_exclusion(r) or refused.get(r.rel_path) or ("" if r.rel_path in wanted else "not-selected")
             for r in results
         }
+        dropped = hold_back(results, keep_reason, blocked)
         selected = [r for r in results if keep_reason[r.rel_path] == ""]
     else:
         # The same plan /scan/{id}/select reports: filter, cap, ranking, split.
@@ -791,8 +828,9 @@ def export_selection(
             embeddings=summary.embeddings,
             gate=gate,
             references=scan_references(summary),
+            withheld=blocked,
         )
-        selected, keep_reason = plan.chosen, plan.keep_reason
+        selected, keep_reason, dropped = plan.chosen, plan.keep_reason, plan.dropped
         if req.split is not None:
             split = plan.split
             # Only split_part is transferred; the other part is accounted for, not lost.
@@ -800,9 +838,11 @@ def export_selection(
                 if split[r.rel_path] != req.split_part:
                     keep_reason[r.rel_path] = f"split-{split[r.rel_path].replace('_', '-')}"
             selected = [r for r in selected if split[r.rel_path] == req.split_part]
+        refuse_unreadable(selected, dropped)
         if gate is not None and gate.consent is not None and not selected:
             raise ConsentRefused("no image qualifies for the consented face set; nothing was exported")
 
+    refuse_unreadable(selected, dropped)
     selected_rel = {r.rel_path for r in selected}
     # A cropped image is written cropped; a link or a move would hand on the
     # source, watermark and all. Refused before anything is transferred.
@@ -827,11 +867,18 @@ def export_selection(
     cropped = 0
     conflicts: list[ExportConflict] = []
     transferred: list[ImageResult] = []
+    late: dict[str, Held] = {}  # withheld since the selection was made
     waiting = _sidecar_users(results) if req.carry_sidecars and req.mode == "move" else Counter()
     for i, r in enumerate(selected):
         src = Path(r.abs_path)
         if not src.exists():
             logger.warning("export_source_missing", rel_path=r.rel_path)
+            skipped += 1
+        elif (held := withheld.held(src)) is not None:
+            logger.warning("export_source_withheld", rel_path=r.rel_path, reason=held.reason, scan=held.scan)
+            keep_reason[r.rel_path] = held.reason
+            late[r.rel_path] = held
+            selected_rel.discard(r.rel_path)
             skipped += 1
         else:
             dst = dest_root / dest_paths[r.rel_path]
@@ -872,6 +919,10 @@ def export_selection(
         if progress is not None:
             progress({"phase": "transferring", "done": i + 1, "total": total})
 
+    refuse_unreadable(transferred, late)
+    if decisions is not None:
+        decisions.update(keep_reason)
+
     # Only files that actually landed under dest_root — the manifest and the
     # result must not claim exports that never happened.
     exported = {r.rel_path: dest_paths[r.rel_path] for r in transferred}
@@ -882,8 +933,9 @@ def export_selection(
     exported_abs = {rel: str(dest_abs_root / dest) for rel, dest in exported.items()}
 
     manifest_path: Path | None = None
-    # A move refused in full changed nothing, so what an earlier export wrote there still stands.
-    refused = bool(conflicts) and not transferred
+    # A move refused in full, or files all withheld meanwhile, changed nothing, so what an earlier export wrote
+    # there still stands.
+    refused = bool(conflicts or late) and not transferred
     if req.write_manifest and not refused:
         manifest_path = dest_root / MANIFEST_NAME
         write_manifest(

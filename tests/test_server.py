@@ -585,6 +585,36 @@ def test_delete_removes_any_image_in_the_scan(tmp_path: Path) -> None:
     assert gone.status_code == 404
 
 
+def test_delete_of_a_symlink_row_keeps_the_file_it_points_to(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from argus_curator.scanner import scan_folder
+    from argus_curator.store import ScanStore
+
+    root, cache = tmp_path / "set", tmp_path / "cache"
+    (root / "sub").mkdir(parents=True)
+    original, link, nested = root / "original.png", root / "link.png", root / "sub" / "link.png"
+    Image.new("RGB", (64, 64), (200, 10, 10)).save(original)
+    link.symlink_to("original.png")
+    nested.symlink_to(Path("..") / "original.png")
+    data = original.read_bytes()
+    summary = scan_folder(root)
+    ScanStore(str(cache)).save(summary)
+    client = TestClient(
+        create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root), allow_delete=True)
+    )
+    url = f"/scan/{summary.scan_id}/delete"
+
+    resp = client.post(url, json={"rel_path": "link.png"})
+    assert resp.status_code == 200 and resp.json()["total"] == 2
+    assert not link.is_symlink() and original.read_bytes() == data
+
+    # The file and a link to it in one batch: both entries go.
+    both = client.post(url, json={"rel_paths": ["original.png", "sub/link.png"]})
+    assert both.status_code == 200 and both.json()["total"] == 0
+    assert not nested.is_symlink() and not original.exists()
+
+
 def test_delete_without_the_gate_takes_only_under_18_exposed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ARGUS_CURATOR_ALLOW_DELETE", raising=False)
     monkeypatch.delenv("ARGUS_CURATOR_DEVMODE", raising=False)
@@ -2961,12 +2991,12 @@ def test_a_symlink_loop_is_not_an_unhandled_containment_error(tmp_path: Path) ->
 
 def test_a_symlink_loop_does_not_make_an_unparseable_scan_block_everything(tmp_path: Path) -> None:
     """On Python 3.12 ``resolve`` raised ``RuntimeError`` here, so the scan read as naming no file at all."""
-    from argus_curator.server.app import _MinorBlockList
+    from argus_curator.withheld import WithheldFiles
 
     loop = tmp_path / "loop.png"
     loop.symlink_to(loop)
     raw = json.dumps({"folder": str(tmp_path), "results": [{"rel_path": "loop.png"}]})
-    assert _MinorBlockList._named_paths(raw) == frozenset({loop})
+    assert WithheldFiles._named_paths(raw) == frozenset({loop})
 
 
 async def test_non_streaming_scan_keeps_slot_held_until_worker_thread_finishes(

@@ -458,14 +458,18 @@ def _summary(results: list[ImageResult], *, nsfw_ran: bool) -> ScanSummary:
     )
 
 
+@pytest.mark.parametrize("nudenet_failed", [False, True])
 @pytest.mark.parametrize("mode", ["frame", "overlap"])
-def test_under_18_whose_nudity_check_failed_is_never_kept(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+def test_under_18_whose_nudity_check_failed_is_never_kept(
+    monkeypatch: pytest.MonkeyPatch, mode: str, nudenet_failed: bool
+) -> None:
     monkeypatch.setenv("ARGUS_CURATOR_MINOR_EXPOSED", mode)
     rows = [_aged("young.jpg", 15.0), _aged("body.jpg", 9.0, body_only=True), _aged("adult.jpg", 30.0)]
-    # Read back from JSON: a scan stored before the rule names no failed check.
+    # Read back from JSON: both a failed check (nudenet_failed=True) and a legacy scan stored
+    # before the rule (nudenet_failed=False with nsfw=None) must fail closed as minor-unchecked.
     stored = _summary(rows, nsfw_ran=True).model_dump(mode="json")
     for row in stored["results"]:
-        row["nudenet_failed"] = False
+        row["nudenet_failed"] = nudenet_failed
     results = ScanSummary.model_validate(stored).results
     # The most permissive request: no NSFW filter, no score floor.
     selected, why = decide_selection(results, ExportRequest(dest="/o", min_score=0.0), 0.0)

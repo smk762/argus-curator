@@ -18,7 +18,9 @@ flattened, de-collided `img-1a2b3c4d.png` gets `img-1a2b3c4d.txt`):
 Sidecars are carried only for images whose transfer succeeded. In **copy** and
 **symlink** mode an existing destination sidecar is replaced, as an existing
 destination image is. **Move** is the exception: an image moves with its own
-sidecars or not at all. When the destination already has a sidecar with the
+sidecars or not at all (except for a consented face set's `<stem>.json`, which
+is copied pseudonymised below so the source sidecar's subject name is never
+altered or carried out of the source library). When the destination already has a sidecar with the
 same stem that is not the same as the source's own (or the source's own sidecars
 are not being carried), the image and its sidecars stay in the source folder and
 `ExportResult.conflicts` names both. A

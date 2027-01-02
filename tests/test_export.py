@@ -725,3 +725,51 @@ def test_refuse_replacing_text_rejects_a_symlink_at_destination(tmp_path: Path) 
     with pytest.raises(MoveConflict) as exc_info:
         refuse_replacing_text("new", dangling)
     assert exc_info.value.kept == dangling
+
+
+def test_copy_mode_resolves_source_symlink_pointing_through_dst(tmp_path: Path) -> None:
+    """Copy mode must resolve src before unlinking a symlink at dst, so src -> dst -> X succeeds."""
+    from argus_curator.export_io import transfer_one
+
+    real_file = tmp_path / "real.png"
+    real_file.write_bytes(b"image-bytes")
+    dst = tmp_path / "dst.png"
+    dst.symlink_to(real_file)
+    src = tmp_path / "src.png"
+    src.symlink_to(dst)
+
+    transfer_one(src, dst, "copy")
+    assert not dst.is_symlink()
+    assert dst.read_bytes() == b"image-bytes"
+    assert src.resolve() == dst.resolve()
+
+
+def test_move_file_does_not_fall_back_to_copy_on_non_exdev_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """_move_file must re-raise non-EXDEV OSError from os.rename without calling shutil.copy2."""
+    import errno as errno_mod
+
+    from argus_curator.export_io import _move_file
+
+    src = tmp_path / "src.png"
+    src.write_bytes(b"data")
+    dst = tmp_path / "dst.png"
+
+    def fail_eacces(_src: object, _dst: object) -> None:
+        raise OSError(errno_mod.EACCES, "permission denied")
+
+    copied = False
+
+    def spy_copy2(*args: object, **kwargs: object) -> None:
+        nonlocal copied
+        copied = True
+
+    monkeypatch.setattr(os, "rename", fail_eacces)
+    monkeypatch.setattr(shutil, "copy2", spy_copy2)
+
+    with pytest.raises(OSError) as exc_info:
+        _move_file(src, dst)
+    assert exc_info.value.errno == errno_mod.EACCES
+    assert not copied
+    assert src.exists()
