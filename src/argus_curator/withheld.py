@@ -7,6 +7,7 @@ scanned image asks it, never a row alone.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import threading
@@ -27,18 +28,19 @@ _UNREADABLE: WithheldReason = "minor-unchecked"
 _Verdicts = Mapping[Path, WithheldReason]
 
 
-def _row_files(folder: str | None, abs_path: str | None, rel_path: str | None) -> set[Path]:
-    """The resolved files a row names: where the scan found it, and where its path leads now."""
-    named = {abs_path, str(Path(folder) / rel_path) if folder and rel_path else None}
-    return {Path(os.path.realpath(raw)) for raw in named if raw}  # no RuntimeError on a 3.12 loop
+def _row_names(folder: str | None, abs_path: str | None, rel_path: str | None) -> list[str]:
+    """Where the scan found a row's file, and where its path leads now."""
+    return [raw for raw in (abs_path, str(Path(folder) / rel_path) if folder and rel_path else None) if raw]
 
 
 def _files_of(summary: ScanSummary, row: ImageResult) -> set[Path]:
-    """:func:`_row_files` of a parsed row; empty for a path no file can have."""
-    try:
-        return _row_files(summary.folder, row.abs_path, row.rel_path)
-    except (ValueError, OSError):
-        return set()
+    """The resolved files *row* names. A name no file can have is left out, and the other still counts."""
+    files: set[Path] = set()
+    for raw in _row_names(summary.folder, row.abs_path, row.rel_path):
+        # realpath answers for a path it cannot read too, and raises no RuntimeError on a 3.12 loop
+        with contextlib.suppress(ValueError, OSError):
+            files.add(Path(os.path.realpath(raw)))
+    return files
 
 
 def _add(into: dict[Path, WithheldReason], file: Path, reason: WithheldReason) -> None:
@@ -85,7 +87,8 @@ class WithheldFiles:
             folder = data.get("folder")
             blocked: set[Path] = set()
             for row in data["results"]:
-                blocked.update(_row_files(folder, row.get("abs_path"), row.get("rel_path")))
+                names = _row_names(folder, row.get("abs_path"), row.get("rel_path"))
+                blocked.update(Path(os.path.realpath(raw_path)) for raw_path in names)
         except Exception:
             return None
         return frozenset(blocked)

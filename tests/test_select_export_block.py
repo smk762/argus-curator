@@ -149,6 +149,17 @@ def test_every_row_of_a_file_counts(site: Site) -> None:
     assert site.images("x") == ["c.png"]
 
 
+def test_a_row_with_one_unusable_name_still_counts_by_the_other(site: Site) -> None:
+    flagged, scan_id = site.scan("b.png"), site.scan()
+    store = ScanStore(site.cache)
+    summary = store.load(flagged)
+    assert summary is not None
+    next(r for r in summary.results if r.rel_path == "b.png").rel_path = "b\0.png"
+    store.save(summary)
+    assert not site.served("b.png")
+    assert site.select(scan_id)["b.png"] == "minor-exposed"
+
+
 def test_an_unchecked_file_is_left_out_as_image_does(site: Site) -> None:
     site.scan("b.png", check_down=True)
     scan_id = site.scan()
