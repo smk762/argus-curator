@@ -129,7 +129,7 @@ class WithheldFiles:
         """Each saved scan and what it withholds; ``None`` for one (or a store) that withholds every file."""
         seen: set[Path] = set()
         try:
-            # Not glob: it takes a folder it may not list for an empty one.
+            # listdir, so that a store that cannot be read is an error here (see below).
             names = [name for name in os.listdir(self._store.cache_dir) if name.endswith(".json")]
         except FileNotFoundError:  # no store, so no saved scan
             names = []
