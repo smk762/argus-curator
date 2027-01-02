@@ -47,6 +47,7 @@ from argus_curator.export_io import (
     RUN_STATS_NAME,
     MoveConflict,
     ProgressFn,
+    move_lock,
     plan_dest_paths,
     refuse_replacing_text,
     text_cell,
@@ -395,47 +396,50 @@ def export_speech(
             # A transcript already at the destination (an earlier export) is set aside,
             # so a transfer that fails puts it back instead of deleting it.
             kept_txt: Path | None = None
-            try:
-                # Exporting onto the source (dest is the scanned folder, or links into it)
-                # would overwrite, then remove, the source's own transcript sidecar.
-                if _is_source(dst, src) or _is_source(txt, src.with_suffix(".txt")):
-                    raise shutil.SameFileError(f"{dst} is the source file")
-                text = (c.transcript or "") + "\n"
-                if req.mode == "move":
-                    # x.flac beside an earlier move's x.wav: that x.txt is the other clip's only transcript.
-                    refuse_replacing_text(text, txt)
-                if os.path.lexists(txt):
-                    aside = txt.with_name(f".{txt.name}.{secrets.token_hex(8)}.bak")
-                    os.replace(txt, aside)
-                    kept_txt = aside
-                # The transcript first: a clip never lands (or leaves its source) without one.
-                write_text_atomically(txt, text)
-                wrote_txt = True
-                transfer_one(src, dst, req.mode)
-            except Exception as exc:
-                logger.warning("export_transfer_failed", rel_path=c.rel_path, error=str(exc))
-                if isinstance(exc, MoveConflict):
-                    conflicts.append(exc.report(c.rel_path, dest_root))
-                if kept_txt is not None:
-                    try:
-                        os.replace(kept_txt, txt)
-                    except OSError as restore_exc:
-                        logger.warning("export_transcript_restore_failed", rel_path=c.rel_path, error=str(restore_exc))
-                elif wrote_txt:
-                    txt.unlink(missing_ok=True)
-                skipped += 1
-            else:
-                # The clip is at dst (and, under move, gone from its source): it is
-                # exported whatever happens to the set-aside transcript from here.
-                copied += 1
-                transferred.append(c)
-                if req.mode == "move" and moved is not None:
-                    moved.append(c.rel_path)
-                if kept_txt is not None:
-                    try:
-                        kept_txt.unlink(missing_ok=True)
-                    except OSError as cleanup_exc:
-                        logger.warning("export_transcript_backup_left", rel_path=c.rel_path, error=str(cleanup_exc))
+            with move_lock(req.mode):
+                try:
+                    # Exporting onto the source (dest is the scanned folder, or links into it)
+                    # would overwrite, then remove, the source's own transcript sidecar.
+                    if _is_source(dst, src) or _is_source(txt, src.with_suffix(".txt")):
+                        raise shutil.SameFileError(f"{dst} is the source file")
+                    text = (c.transcript or "") + "\n"
+                    if req.mode == "move":
+                        # x.flac beside an earlier move's x.wav: that x.txt is the other clip's only transcript.
+                        refuse_replacing_text(text, txt)
+                    if os.path.lexists(txt):
+                        aside = txt.with_name(f".{txt.name}.{secrets.token_hex(8)}.bak")
+                        os.replace(txt, aside)
+                        kept_txt = aside
+                    # The transcript first: a clip never lands (or leaves its source) without one.
+                    write_text_atomically(txt, text)
+                    wrote_txt = True
+                    transfer_one(src, dst, req.mode)
+                except Exception as exc:
+                    logger.warning("export_transfer_failed", rel_path=c.rel_path, error=str(exc))
+                    if isinstance(exc, MoveConflict):
+                        conflicts.append(exc.report(c.rel_path, dest_root))
+                    if kept_txt is not None:
+                        try:
+                            os.replace(kept_txt, txt)
+                        except OSError as restore_exc:
+                            logger.warning(
+                                "export_transcript_restore_failed", rel_path=c.rel_path, error=str(restore_exc)
+                            )
+                    elif wrote_txt:
+                        txt.unlink(missing_ok=True)
+                    skipped += 1
+                else:
+                    # The clip is at dst (and, under move, gone from its source): it is
+                    # exported whatever happens to the set-aside transcript from here.
+                    copied += 1
+                    transferred.append(c)
+                    if req.mode == "move" and moved is not None:
+                        moved.append(c.rel_path)
+                    if kept_txt is not None:
+                        try:
+                            kept_txt.unlink(missing_ok=True)
+                        except OSError as cleanup_exc:
+                            logger.warning("export_transcript_backup_left", rel_path=c.rel_path, error=str(cleanup_exc))
         if progress is not None:
             progress({"phase": "transferring", "done": i + 1, "total": total})
 
