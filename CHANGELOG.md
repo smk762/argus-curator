@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   
 ### Changed
 
+- `GET /thumb` renders four thumbnails at a time and the rest wait, so a burst of requests can't take every core. It
+  sends an `ETag`, and answers 304 without decoding the image when the browser already has that thumbnail.
 - A file another saved scan withholds is taken out after the cap and the split, and nothing takes its place. A scan
   saved between the `train` and the `held_out` export no longer moves other images from one part to the other. A part
   whose images are all withheld is a 400.

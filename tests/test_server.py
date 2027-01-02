@@ -807,6 +807,69 @@ def test_thumb_of_an_under_18_exposed_frame_is_blurred_by_the_server(tmp_path: P
     assert spread({"path": "./minor.png"}) < sharp / 4
 
 
+def test_a_burst_of_thumb_requests_renders_a_few_at_a_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page of tiles asks for every thumbnail at once, and each one decodes a whole source image."""
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from argus_curator.server import app as app_mod
+
+    root, cache = _seed_delete_scan(tmp_path)
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root)))
+    lock, rendering, most = threading.Lock(), 0, 0
+    real_open = app_mod.Image.open
+
+    def slow_open(*args: object, **kwargs: object) -> object:
+        nonlocal rendering, most
+        with lock:
+            rendering += 1
+            most = max(most, rendering)
+        time.sleep(0.1)
+        with lock:
+            rendering -= 1
+        return real_open(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(app_mod.Image, "open", slow_open)
+    with ThreadPoolExecutor(12) as pool:
+        codes = list(pool.map(lambda _: client.get("/thumb", params={"path": "adult.png"}).status_code, range(12)))
+    assert codes == [200] * 12
+    assert 1 < most <= 4
+
+
+def test_an_unchanged_thumb_is_not_rendered_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from argus_curator.server import app as app_mod
+
+    root, cache = _seed_delete_scan(tmp_path)
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root)))
+
+    def thumb(path: str = "adult.png", tag: str = "") -> Any:
+        return client.get("/thumb", params={"path": path}, headers={"If-None-Match": tag} if tag else {})
+
+    first = thumb()
+    tag = first.headers["etag"]
+    assert first.headers["cache-control"] == "private, no-cache"
+    with monkeypatch.context() as patch:
+        patch.setattr(app_mod.Image, "open", lambda *_a, **_k: pytest.fail("decoded again"))
+        again = thumb(tag=f'"other", W/{tag}')
+    assert again.status_code == 304 and again.content == b"" and again.headers["etag"] == tag
+
+    (root / "adult.png").write_bytes(_png_bytes() + b"\0")  # a changed file
+    assert thumb(tag=tag).status_code == 200
+
+
+def test_a_thumb_cached_before_its_image_was_withheld_is_sent_again_blurred(tmp_path: Path) -> None:
+    root, cache = _seed_delete_scan(tmp_path)
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(cache), source_root=str(root)))
+    (saved,) = cache.glob("*.json")
+    scan = saved.read_bytes()
+    saved.unlink()
+    tag = client.get("/thumb", params={"path": "minor.png"}).headers["etag"]
+    saved.write_bytes(scan)
+    resp = client.get("/thumb", params={"path": "minor.png"}, headers={"If-None-Match": tag})
+    assert resp.status_code == 200 and resp.headers["etag"] != tag
+
+
 @pytest.mark.parametrize("prefiltered", [False, True])
 def test_image_and_thumb_withhold_an_under_18_frame_whose_nudity_check_failed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefiltered: bool

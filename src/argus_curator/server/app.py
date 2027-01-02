@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -39,6 +40,7 @@ import queue
 import threading
 import uuid
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
@@ -114,6 +116,9 @@ from argus_curator.withheld import ScansUnreadable, WithheldFiles
 logger = structlog.get_logger()
 
 THUMB_MAX = 384  # longest-edge px for /thumb webp output
+# Thumbnails rendered at once. Each decodes a whole source image, and a page of tiles asks for
+# all of its own together; past this they wait their turn, in threads no other route needs.
+_THUMB_CONCURRENCY = 4
 # How long a purge waits for a stopped scan to let go. The checks already with
 # a remote server finish first; SingGuard's reasoning modes take up to the
 # client timeout each, and the scanner sends two at a time.
@@ -1458,8 +1463,11 @@ def create_app(
             body["rel_path"] = paths[0]
         return body
 
+    thumb_pool = ThreadPoolExecutor(max_workers=_THUMB_CONCURRENCY, thread_name_prefix="thumb")
+
     @app.get("/thumb")
     async def thumb(
+        request: Request,
         path: str = Query(..., description="image path relative to the scan/mount root"),
         scan_id: str | None = Query(None, description="resolve relative to this scan's folder"),
     ) -> Response:
@@ -1475,6 +1483,20 @@ def create_app(
         # only by the viewer, so the bytes /thumb sends are never the unblurred frame.
         blur = await asyncio.to_thread(withheld.held, target) is not None
 
+        # Everything the bytes depend on, the blur included: a verdict that changes changes the tag.
+        # Read before the render, so a file replaced meanwhile gets a new tag on the next request.
+        try:
+            st = await asyncio.to_thread(target.stat)
+        except OSError as exc:
+            raise HTTPException(status_code=404, detail="image not found") from exc
+        seen = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, THUMB_MAX, box, blur)
+        etag = f'"{hashlib.sha256(repr(seen).encode()).hexdigest()[:32]}"'
+        # A browser may keep it but asks again each time; no shared cache may (a proxy in front of the server).
+        headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+        known = (tag.strip().removeprefix("W/") for tag in request.headers.get("if-none-match", "").split(","))
+        if etag in known:
+            return Response(status_code=304, headers=headers)
+
         def _render() -> bytes:
             with Image.open(target) as img:
                 if box is not None:
@@ -1488,10 +1510,10 @@ def create_app(
                 return buf.getvalue()
 
         try:
-            data = await asyncio.to_thread(_render)
+            data = await asyncio.get_running_loop().run_in_executor(thumb_pool, _render)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"cannot render thumb: {exc}") from exc
-        return Response(content=data, media_type="image/webp")
+        return Response(content=data, media_type="image/webp", headers=headers)
 
     @app.get("/image")
     async def image(
