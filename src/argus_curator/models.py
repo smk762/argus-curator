@@ -2286,6 +2286,7 @@ class ExportResult(BaseModel):
     # What the selection *chose*, before transfer. A file here can still be
     # missing from exported_paths — its source vanished, or the transfer failed
     # — so this is not a record of what landed. Use exported_paths for that.
+    # A file the under-18 rule came to withhold during the export is not here; skipped counts it.
     selected_rel_paths: list[str] = Field(default_factory=list)
     # rel_path -> path actually written under dest (posix, relative), only for
     # transfers that succeeded — the same mapping the manifest rows carry, so
@@ -2322,6 +2323,10 @@ class ExportResult(BaseModel):
     speech_manifest_version: str = SPEECH_MANIFEST_VERSION
     # Speech: the <stem>.txt transcripts written beside the exported clips.
     transcripts_written: int = 0
+
+
+# The keep reasons of a file the under-18 rule withholds (selection.minor_withheld_reason).
+WithheldReason = Literal["minor-exposed", "minor-unchecked"]
 
 
 class SelectRow(BaseModel):

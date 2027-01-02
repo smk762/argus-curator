@@ -103,12 +103,13 @@ from argus_curator.selection import (
     SplitError,
     minor_exposed,
     minor_exposed_mode,
-    minor_withheld,
+    minor_withheld,  # noqa: F401  (#382's delete route reads it)
     plan_selection,
     scan_references,
     selection_problem,
 )
 from argus_curator.store import ScanStore
+from argus_curator.withheld import WithheldFiles
 
 logger = structlog.get_logger()
 
@@ -299,102 +300,6 @@ def _is_within(root: Path, candidate: Path) -> bool:
     except (ValueError, OSError, RuntimeError):  # RuntimeError: a symlink loop on Python 3.12
         return False
     return candidate == root or root in candidate.parents
-
-
-class _MinorBlockList:
-    """Resolved paths of every under-18 file any cached scan reads as exposed or could not check.
-
-    ``/image`` and ``/thumb`` decide from the *resolved* target, never the raw
-    query string, so ``./x.jpg``, ``sub/../x.jpg``, a symlink, or omitting
-    ``scan_id`` all land on the same verdict. Every cached scan counts, not only
-    the one a request names. Each scan file is parsed once per version (device,
-    inode, size, mtime in ns and ctime in ns). An atomic re-save changes the
-    inode; an in-place rewrite of the same length whose mtime is then set back
-    still changes ctime, so neither can keep a stale verdict.
-
-    It fails closed: a scan file that does not parse blocks every file it names,
-    and one that names nothing legibly (truncated, not JSON) blocks every file
-    until it is fixed or deleted. ``None`` in the cache stands for that. A read
-    that fails is not cached: pinning that version would block every file until
-    something else touched the scan file.
-    """
-
-    def __init__(self, store: ScanStore, rule: Any) -> None:
-        self._store = store
-        self._rule = rule
-        self._lock = threading.Lock()
-        self._by_file: dict[Path, tuple[tuple[int, int, int, int, int], frozenset[Path] | None]] = {}
-
-    def _scan_paths(self, summary: ScanSummary) -> frozenset[Path]:
-        blocked: set[Path] = set()
-        for r in summary.results:
-            if not minor_withheld(r, self._rule):
-                continue
-            for raw in (r.abs_path, str(Path(summary.folder) / r.rel_path)):
-                try:
-                    blocked.add(Path(os.path.realpath(raw)))  # no RuntimeError on a 3.12 loop
-                except (ValueError, OSError):
-                    continue
-        return frozenset(blocked)
-
-    @staticmethod
-    def _named_paths(raw: str) -> frozenset[Path] | None:
-        """Every file an unparseable scan file names, whatever its verdict; ``None`` when it names none legibly."""
-        try:
-            data = json.loads(raw)
-            folder = data.get("folder")
-            blocked: set[Path] = set()
-            for row in data["results"]:
-                for raw_path in (
-                    row.get("abs_path"),
-                    row.get("rel_path") and folder and str(Path(folder) / row["rel_path"]),
-                ):
-                    if raw_path:
-                        blocked.add(Path(os.path.realpath(raw_path)))
-        except Exception:
-            return None
-        return frozenset(blocked)
-
-    def blocked(self, target: Path) -> bool:
-        resolved = target.resolve()
-        seen: set[Path] = set()
-        for path in self._store.cache_dir.glob("*.json"):
-            seen.add(path)
-            try:
-                st = path.stat()
-            except OSError:  # removed meanwhile
-                continue
-            version = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-            with self._lock:
-                cached = self._by_file.get(path)
-            if cached is None or cached[0] != version:
-                prior = cached[1] if cached is not None else frozenset()
-                # Parsed outside the lock: a large scan re-saved every few seconds
-                # while it runs must not hold up every other /thumb and /image.
-                try:
-                    raw = path.read_text(encoding="utf-8")
-                except FileNotFoundError:  # removed meanwhile
-                    continue
-                except OSError as exc:
-                    # Not cached: the version above is the file we failed to read,
-                    # and pinning it would block every image until something else touched it.
-                    logger.warning("minor_blocklist_scan_unreadable", file=path.name, error=str(exc))
-                    return True
-                try:
-                    cached = (version, self._scan_paths(ScanSummary.model_validate_json(raw)))
-                except Exception as exc:
-                    # Fail closed: keep what it blocked before, plus every file it still names.
-                    logger.warning("minor_blocklist_scan_unreadable", file=path.name, error=str(exc))
-                    named = self._named_paths(raw)
-                    cached = (version, None if named is None or prior is None else prior | named)
-                with self._lock:
-                    self._by_file[path] = cached
-            if cached[1] is None or resolved in cached[1]:
-                return True
-        with self._lock:
-            for gone in set(self._by_file) - seen:
-                self._by_file.pop(gone, None)
-        return False
 
 
 def _write_new(dest: Path, data: bytes) -> None:
@@ -722,7 +627,7 @@ def create_app(
     # Fails the start on an unknown ARGUS_CURATOR_MINOR_EXPOSED, rather than a
     # first selection or delete: never a silent fallback to another rule.
     minor_rule = minor_exposed_mode()
-    minor_block = _MinorBlockList(store, minor_rule)
+    withheld = WithheldFiles(store, minor_rule)
     # Serialises the load-drop-save of a cached scan (delete, a move export's drop).
     cache_lock = threading.Lock()
     max_upload = _max_upload_bytes()
@@ -1416,6 +1321,7 @@ def create_app(
                 embeddings=summary.embeddings,
                 gate=gate,
                 references=scan_references(summary),
+                withheld=await asyncio.to_thread(withheld.rows, summary),
             )
         except SplitError as exc:
             raise HTTPException(status_code=400, detail=f"split refused: {exc}") from None
@@ -1532,7 +1438,7 @@ def create_app(
         box = next((r.crop for r in summary.results if r.rel_path == canonical), None) if summary else None
         # An under-18 frame, exposed or with a failed nudity check, is blurred here, not
         # only by the viewer, so the bytes /thumb sends are never the unblurred frame.
-        blur = await asyncio.to_thread(minor_block.blocked, target)
+        blur = await asyncio.to_thread(withheld.reason, target) is not None
 
         def _render() -> bytes:
             with Image.open(target) as img:
@@ -1566,7 +1472,7 @@ def create_app(
         target = _image_file(path, scan_id)
         # Decided from the resolved file against every cached scan, so neither
         # another spelling of the path nor omitting scan_id gets around it.
-        if await asyncio.to_thread(minor_block.blocked, target):
+        if await asyncio.to_thread(withheld.reason, target) is not None:
             raise HTTPException(status_code=403, detail="This image stays blurred.")
         return FileResponse(target, media_type=_IMAGE_TYPES[target.suffix.lower()])
 
@@ -1748,7 +1654,7 @@ def create_app(
         # those sources are gone whatever the client hears, as with a partial delete.
         moved: list[str] = []
         try:
-            return export.export_selection(summary, req, progress=progress, moved=moved)
+            return export.export_selection(summary, req, progress=progress, moved=moved, withheld=withheld)
         except Exception as exc:
             if not moved:
                 raise
