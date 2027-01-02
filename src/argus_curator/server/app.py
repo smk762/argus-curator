@@ -496,7 +496,10 @@ _FACES_MAX_BYTES = 64 * 1024 * 1024
 # the declared-length pre-check allows this much over the cap; read_upload then
 # holds the file itself to the exact cap.
 _MULTIPART_OVERHEAD = 64 * 1024
+# Aggregate caps for multi-file POST /upload requests, checked before request.form()
+# spools parts to disk.
 _UPLOAD_MAX_FILES = 100
+_UPLOAD_MAX_TOTAL_BYTES = 512 * 1024 * 1024
 # POST /faces calls in flight at once. Each buffers and decodes up to
 # _FACES_MAX_BYTES; past this a call is refused (503, Retry-After) instead of queued.
 _FACES_CONCURRENCY = 2
@@ -1588,14 +1591,16 @@ def create_app(
             raise HTTPException(status_code=411, detail="a multipart upload needs a Content-Length")
         if not (declared_len.isascii() and declared_len.isdigit()):
             raise HTTPException(status_code=400, detail="Content-Length is not a number")
-        aggregate_cap = max_upload * _UPLOAD_MAX_FILES + _MULTIPART_OVERHEAD
+        max_total = max(max_upload, min(max_upload * _UPLOAD_MAX_FILES, _UPLOAD_MAX_TOTAL_BYTES))
+        aggregate_cap = max_total + _MULTIPART_OVERHEAD
         if int(declared_len) > aggregate_cap:
             raise HTTPException(
                 status_code=413,
                 detail=f"upload body is larger than {aggregate_cap} bytes",
             )
+        root = _root_or_400(default_source, "source", declared.SCAN_ROOT.name)
 
-        async with request.form() as form:
+        async with request.form(max_files=_UPLOAD_MAX_FILES) as form:
             folder = form.get("folder")
             if not isinstance(folder, str):
                 raise HTTPException(status_code=422, detail="missing folder")
@@ -1603,12 +1608,10 @@ def create_app(
             if not files:
                 raise HTTPException(status_code=422, detail="missing files")
 
-            root = _root_or_400(default_source, "source", declared.SCAN_ROOT.name)
             target = _resolve_within(root, folder)
             rel = target.relative_to(root.resolve()).as_posix()
             rel = "" if rel == "." else rel
             await asyncio.to_thread(target.mkdir, parents=True, exist_ok=True)
-
             # Refused before anything is saved when the parser already knows a file is over the cap;
             # read_upload below is the guard for any it doesn't.
             for item in files:

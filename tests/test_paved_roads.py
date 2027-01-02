@@ -193,6 +193,50 @@ def test_faces_multipart_without_a_content_length_is_refused_unparsed(
     assert resp.status_code == 411 and not parsed
 
 
+def test_upload_without_token_is_refused_unparsed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An unauthenticated /upload is refused before the multipart body is parsed or spooled."""
+    monkeypatch.setenv("ARGUS_CURATOR_API_TOKEN", "secret-token")
+    root = tmp_path / "mount"
+    root.mkdir()
+    parsed: list[bool] = []
+    monkeypatch.setattr("starlette.requests.Request.form", lambda *a, **k: parsed.append(True))
+    client = TestClient(create_app(cache_dir=str(tmp_path / "cache"), source_root=str(root)))
+    resp = client.post("/upload", data={"folder": "in"}, files=[("files", ("a.png", _png_bytes(), "image/png"))])
+    assert resp.status_code == 401 and not parsed
+
+
+def test_upload_without_content_length_is_refused_unparsed(
+    capped: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chunked /upload without Content-Length is refused with 411 before request.form() runs."""
+    parsed: list[bool] = []
+    monkeypatch.setattr("starlette.requests.Request.form", lambda *a, **k: parsed.append(True))
+    client, _ = capped
+    part = b'--x\r\nContent-Disposition: form-data; name="files"; filename="a.png"\r\n\r\n'
+    body = part + _png_bytes(pad=2048) + b"\r\n--x--\r\n"
+
+    def chunks():  # noqa: ANN202
+        yield body
+
+    resp = client.post("/upload", content=chunks(), headers={"content-type": "multipart/form-data; boundary=x"})
+    assert resp.status_code == 411 and not parsed
+
+
+def test_upload_over_aggregate_cap_is_refused_unparsed(
+    capped: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A /upload whose Content-Length exceeds the aggregate cap is refused with 413 before request.form() runs."""
+    parsed: list[bool] = []
+    monkeypatch.setattr("starlette.requests.Request.form", lambda *a, **k: parsed.append(True))
+    client, _ = capped
+    resp = client.post(
+        "/upload",
+        content=b"",
+        headers={"content-type": "multipart/form-data; boundary=x", "content-length": str(10 * 1024 * 1024)},
+    )
+    assert resp.status_code == 413 and not parsed
+
+
 @pytest.mark.parametrize("value", ["0", "-5", "lots", "inf", "nan"])
 def test_a_bad_upload_cap_refuses_to_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.setenv("ARGUS_CURATOR_MAX_UPLOAD_MB", value)
