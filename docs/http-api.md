@@ -57,8 +57,9 @@ started with `--allow-delete` (`ARGUS_CURATOR_ALLOW_DELETE=1`, or `ARGUS_CURATOR
 which lets it delete any scanned image. `--cors` allows only the localhost dev
 frontend (:3000); allow-list other origins with `--cors-origin <origin>`
 (`ARGUS_CURATOR_CORS_ORIGINS`), or use `--cors-any` for a credential-less wildcard
-on public demos. A literal `*` in the allow-list is treated as `--cors-any`
-(wildcard without credentials), never as origin reflection.
+on public demos (what it opens: [below](#cors-and-cross-site-writes)). A literal
+`*` in the allow-list is treated as `--cors-any` (wildcard without credentials),
+never as origin reflection.
 
 A scan's consent record (`consent.record`) resolves under the scanned folder
 the same way, a symlink included, and is re-checked at select and export
@@ -70,9 +71,11 @@ since the stored path is data (see
 CORS is not a write boundary — `POST /upload` sends `multipart/form-data`, which
 browsers deliver with no preflight — so state-changing requests are additionally
 gated on `Origin`, token or not: it must be absent (curl, the CLI, server-to-server),
-same-origin, or on the allow-list, else 403. `--cors-any` therefore permits
-anonymous reads from anywhere but no cross-site writes; name an origin with
-`--cors-origin` to let it write.
+same-origin, or on the allow-list, else 403. `--cors-any` lets a page on any
+origin read the `GET` routes without credentials, except `/image` and `/thumb`: those
+need the [API token](#api-token) as a write does, and answer a page without it only on
+a loopback server with no token set. It allows no cross-site writes; name an origin
+with `--cors-origin` to let it write (the token is still needed where one is).
 
 Same-origin passes on its own only when the server is reached by an IP address
 or `localhost`. Under DNS rebinding a browser sends the attacker's DNS name as
@@ -96,7 +99,7 @@ write-guard still refuses a cross-site write.
 | `GET  /guard/policies` | Each SingGuard policy a scan can name: `{ singguard, policies: [{ name, recorded, source, text, error }] }` |
 | `GET  /folders?path=<rel>` | Browse Docker-mounted folders under the source root (for the UI picker) |
 | `POST /scan/folder` | Scan + score + dedup + face-cluster → `ScanSummary`. With `target_profile.modality` `speech`, scores the folder's WAV/FLAC clips instead (rows in `clips`; see [Speech scans](speech.md)) |
-| `GET  /scan/{scan_id}` | Cached summary, paginated via `?offset=&limit=` |
+| `GET  /scan/{scan_id}` | Cached summary, paginated via `?offset=&limit=`. 409 when the saved scan can't be read, as for every route that takes its id except `DELETE` ([recovering](moderation.md#files-held-back-by-another-scan)) |
 | `GET  /thumb?path=<rel>&scan_id=<id>` | Needs the [API token](#api-token) as a write does. `image/webp` thumbnail from the mount, of the cropped frame when that scan cropped it. Blurred server-side for an image under [the under-18 rule](moderation.md#the-under-18-rule-minor-exposed), exposed or unchecked, so unblurred bytes are never served |
 | `GET  /image?path=<rel>&scan_id=<id>` | Needs the [API token](#api-token) as a write does. Original image bytes, same containment as `/thumb`. 403 for an image under [the under-18 rule](moderation.md#the-under-18-rule-minor-exposed), exposed or unchecked |
 | `POST /scan/{scan_id}/select` | Dry-run of the export filter, cap, ranking and split → `{total, kept, rank, train, held_out, rows: [{rel_path, abs_path, kept, keep_reason, rank, split}]}`, kept rows first and best first. Read `kept` for whether a row is in the selection; `keep_reason` is why it was left out, empty when kept. Writes nothing. See [Ranking, max_keep and splits](#ranking-max_keep-and-splits). A speech scan's rows carry `speaker_id` (and `consent_distance` under `speech.consent_record`, [consented voice binding](speech.md#consented-voice-binding)), and `speech` the hours kept ([Speech scans](speech.md#select-and-export)) |

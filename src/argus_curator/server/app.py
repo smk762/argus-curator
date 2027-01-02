@@ -57,7 +57,7 @@ try:
     from argus_cortex.server import HostGuard, WriteGuard, api_token, api_token_required, cross_site_refuse, env_flag
     from argus_cortex.service import install_health
     from fastapi import Depends, FastAPI, HTTPException, Query, Request
-    from fastapi.responses import FileResponse, Response, StreamingResponse
+    from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 except ImportError as exc:  # pragma: no cover
     raise ImportError("Server requires: pip install argus-curator[server]") from exc
 
@@ -560,6 +560,11 @@ def create_app(
         dependencies=[Depends(api_token(declared.API_TOKEN, open_without_token=open_without_token))],
     )
 
+    @app.exception_handler(ScansUnreadable)
+    async def scan_unreadable(_request: Request, exc: ScansUnreadable) -> JSONResponse:
+        """A request naming a damaged saved scan gets the status an export held back by one does."""
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
     # The app-wide check passes every GET. These hold the two that send image bytes to the same rule (docs/adr/0017):
     # a viewer's veil hides nothing from a client that can ask for the file itself.
     require_token = bearer(declared.API_TOKEN)
@@ -580,7 +585,8 @@ def create_app(
     # becoming origin reflection.
     wildcard = cors_allow_any or bool(cors_origins and "*" in cors_origins)
     # Origins the operator has actually named. The wildcard grants anonymous
-    # READ access from anywhere, but never a cross-site write: a public demo
+    # READ access from anywhere (not to /image and /thumb, which follow the token
+    # rule above), but never a cross-site write: a public demo
     # must not double as an upload target for any page its users visit. To
     # allow cross-site writes, name the origin with --cors-origin.
     #
@@ -1432,7 +1438,7 @@ def create_app(
         try:
             if withheld:
                 await asyncio.to_thread(_carry_verdicts)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, ScansUnreadable) as exc:
             logger.warning("delete_verdict_not_carried", scan_id=scan_id, error=str(exc))
             raise HTTPException(
                 status_code=409, detail="could not keep a link's under-18 verdict with its file; nothing was deleted"
@@ -1455,7 +1461,10 @@ def create_app(
                 # Re-read under the lock: saving the copy loaded before the unlink
                 # would put back rows another delete or a move removed meanwhile.
                 with cache_lock:
-                    current = store.load(scan_id)
+                    try:
+                        current = store.load(scan_id)
+                    except ScansUnreadable:  # Damaged meanwhile: the files are gone, so a refusal would mislead.
+                        current = None
                     if current is None:  # Deleted meanwhile: saving would bring the scan back.
                         scanner.drop_results(summary, gone)
                         return summary

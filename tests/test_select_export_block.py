@@ -250,13 +250,22 @@ def _names_every_row(site: Site, scan_id: str) -> str:
     return json.dumps(data)
 
 
-@pytest.mark.parametrize("damage", ["truncated", "schema"])
+def _damage(site: Site, scan_id: str, damage: str) -> bytes:
+    """What is left of *scan_id*'s file after *damage*."""
+    if damage == "truncated":
+        return b'{"results": ['
+    if damage == "encoding":  # whole, but for one byte that is not UTF-8
+        return (site.cache / f"{scan_id}.json").read_bytes().replace(b"a.png", b"\xff.png", 1)
+    return _names_every_row(site, scan_id).encode()
+
+
+@pytest.mark.parametrize("damage", ["truncated", "schema", "encoding"])
 def test_an_unreadable_scan_file_holds_everything_back_until_it_goes(site: Site, damage: str) -> None:
     scan_id = site.scan()
     assert site.export(scan_id, "x")["copied"] == 3
     before = {p.name: p.read_bytes() for p in (site.out / "x").iterdir()}
     damaged = site.cache / "damaged.json"
-    damaged.write_text('{"results": [' if damage == "truncated" else _names_every_row(site, scan_id), encoding="utf-8")
+    damaged.write_bytes(_damage(site, scan_id, damage))
     assert not any(site.served(name) for name in ALL)
     assert site.select(scan_id) == dict.fromkeys(ALL, "minor-unchecked")
 
@@ -271,6 +280,47 @@ def test_an_unreadable_scan_file_holds_everything_back_until_it_goes(site: Site,
     assert site.client.delete("/scan/damaged").status_code == 200
     assert all(site.served(name) for name in ALL)
     assert site.export(scan_id, "x")["copied"] == 3
+
+
+@pytest.mark.parametrize("damage", ["truncated", "schema", "encoding"])
+def test_a_request_for_an_unreadable_scan_is_refused_by_name(site: Site, damage: str) -> None:
+    (site.cache / "damaged.json").write_bytes(_damage(site, site.scan(), damage))
+    client = TestClient(site.client.app, raise_server_exceptions=False)
+    export = {"scan_id": "damaged", "dest": "x", "min_score": 0.0}
+    for resp in (
+        client.get("/scan/damaged"),
+        client.post("/scan/damaged/select", json={"min_score": 0.0}),
+        client.post("/scan/damaged/delete", json={"rel_path": "a.png"}),
+        client.get("/image", params={"path": "a.png", "scan_id": "damaged"}),
+        client.get("/thumb", params={"path": "a.png", "scan_id": "damaged"}),
+        client.post("/export", json=export),
+        client.post("/export/stream", json=export),
+    ):
+        assert resp.status_code == 409, resp.request.url
+        # The whole answer: nothing quoted from the file.
+        why = "saved scan damaged can't be read, and holds the files back until it is fixed or deleted"
+        assert resp.json() == {"detail": why}
+    assert client.get("/scans").status_code == 200
+    assert (site.root / "a.png").exists() and not (site.out / "x").exists()
+    assert client.delete("/scan/damaged").status_code == 200
+
+
+def test_a_scan_damaged_while_its_image_is_deleted_still_reports_the_delete(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ARGUS_CURATOR_ALLOW_DELETE", "1")
+    client = TestClient(create_app(open_without_token=True, cache_dir=str(site.cache), source_root=str(site.root)))
+    scan_id, real = site.scan(), Path.unlink
+
+    def unlink(self: Path, *args: Any, **kwargs: Any) -> None:
+        real(self, *args, **kwargs)
+        if self.name == "a.png":
+            (site.cache / f"{scan_id}.json").write_bytes(b"\xff")
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    resp = client.post(f"/scan/{scan_id}/delete", json={"rel_path": "a.png"})
+    assert resp.status_code == 200 and resp.json()["total"] == 2
+    assert not (site.root / "a.png").exists()
 
 
 def test_a_scan_file_damaged_before_the_first_transfer_leaves_the_manifest(
@@ -390,11 +440,14 @@ def test_the_cli_export_and_its_report_use_the_same_block(site: Site, tmp_path: 
     assert f"Held back by another saved scan: 1 image(s), {default_cache_dir() / flagged}.json" in result.output
 
 
-def test_the_cli_refuses_when_an_unreadable_scan_holds_everything_back(site: Site, tmp_path: Path) -> None:
+@pytest.mark.parametrize("damaged", [b"{", b"\xff"])
+def test_the_cli_refuses_when_an_unreadable_scan_holds_everything_back(
+    site: Site, tmp_path: Path, damaged: bytes
+) -> None:
     dest, report = tmp_path / "cli", tmp_path / "report.csv"
     assert _cli(site, dest, report).exit_code == 0
     before = {p.name: p.read_bytes() for p in dest.iterdir()}
-    (default_cache_dir() / "damaged.json").write_text("{", encoding="utf-8")
+    (default_cache_dir() / "damaged.json").write_bytes(damaged)
     result = _cli(site, dest, report)
     assert result.exit_code == 2
     assert "saved scan damaged can't be read" in result.output and str(default_cache_dir()) in result.output
